@@ -134,6 +134,49 @@ target_link_libraries(osaka_audio
         osaka_warnings
 )
 
+add_library(osaka_engine STATIC
+    src/engine/cloth_dynamics.cpp
+    src/engine/camera.cpp
+    src/engine/raycast.cpp
+)
+
+target_include_directories(osaka_engine
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_link_libraries(osaka_engine
+    PUBLIC
+        osaka_hg
+        osaka_platform
+        osaka_render
+    PRIVATE
+        osaka_warnings
+)
+
+add_library(osaka_ui STATIC
+    src/ui/bitmap_font.cpp
+    src/ui/config_menu.cpp
+    src/ui/screen_saver.cpp
+)
+
+target_include_directories(osaka_ui
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_link_libraries(osaka_ui
+    PUBLIC
+        osaka_assets
+        osaka_audio
+        osaka_engine
+        osaka_hg
+        osaka_platform
+        osaka_render
+    PRIVATE
+        osaka_warnings
+)
+
 add_executable(osaka-sim
     src/main.cpp
 )
@@ -145,8 +188,10 @@ endif()
 target_link_libraries(osaka-sim
     PRIVATE
         osaka_audio
+        osaka_engine
         osaka_platform
         osaka_render
+        osaka_ui
         osaka_warnings
 )
 
