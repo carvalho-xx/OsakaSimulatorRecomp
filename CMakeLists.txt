@@ -39,6 +39,20 @@ target_link_libraries(osaka_assets
         osaka_warnings
 )
 
+add_library(osaka_hg STATIC
+    src/hg/hg_loader.cpp
+)
+
+target_include_directories(osaka_hg
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_link_libraries(osaka_hg
+    PRIVATE
+        osaka_warnings
+)
+
 add_executable(osaka-sim
     src/main.cpp
     src/render/gl_loader.cpp
