@@ -1,35 +1,51 @@
-// OsakaSimulatorRecomp — Phase 0 minimal SDL2 + OpenGL 3.3 Core host
+// OsakaSimulatorRecomp - Phase 4 SDL2/OpenGL 3.3 Core host using src/platform/
 // Original entry points mapped in tsu_han.exe:
+//   - App_InitConfig       (VA 0x0045A7A0)
+//   - App_MainWnd_Ctor     (VA 0x00427260) + Clipper_LoadMask (VA 0x00427920)
 //   - App_Bootstrap        (VA 0x0045A850)
-//   - App_System_Ctor      (VA 0x00459100)
-//   - App_System_InitAll   (VA 0x00459310)
 //   - App_System_FrameTick (VA 0x00459880)
 
+#include "assets/bin_archive.h"
+#include "assets/bin_manifest.h"
+#include "platform/clipper.h"
+#include "platform/clock.h"
+#include "platform/config.h"
+#include "platform/input.h"
+#include "platform/save_data.h"
+#include "platform/window.h"
 #include "render/gl_loader.h"
 
-#include <SDL.h>
-
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <string>
+
+namespace fs = std::filesystem;
 
 namespace {
 
-constexpr const char* kAppTitle = "Osaka Simulator (Recomp - Phase 0)";
-constexpr const char* kAppVersion = "0.1.0-phase0";
-constexpr int kDefaultWidth = 640;
-constexpr int kDefaultHeight = 640;
+constexpr const char* kAppTitle = "Osaka Simulator - Recomp (Phase 4)";
+constexpr const char* kAppVersion = "0.1.0-phase4";
 
 void print_usage(const char* argv0) {
-    std::printf("Usage: %s [options]\n"
-                "  --help        Show this help message\n"
-                "  --version     Print build version and exit\n"
-                "  --smoke-test  Create OpenGL 3.3 window, render 1 frame, and exit\n",
-                argv0);
+    std::printf(
+        "Usage: %s [options]\n"
+        "  --data-dir <dir>       Read-only game directory (default: \"Osaka Simulator FINAL\")\n"
+        "  --window-config <0..2> Override WindowConfig preset (0=640, 1=800, 2=1200/1280)\n"
+        "  --window-mode <0..2>   Override WindowMode (0=Window&Clip, 1=Window, 2=Fullscreen)\n"
+        "  --smoke-test           Create OpenGL 3.3 window, render 1 frame, and exit\n"
+        "  --version              Print build version and exit\n"
+        "  --help                 Show this help message\n",
+        argv0);
 }
 
 } // namespace
 
 int main(int argc, char* argv[]) {
+    fs::path data_dir = "Osaka Simulator FINAL";
+    int override_window_config = -1;
+    int override_window_mode = -1;
     bool smoke_test = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -43,6 +59,12 @@ int main(int argc, char* argv[]) {
         }
         if (std::strcmp(argv[i], "--smoke-test") == 0) {
             smoke_test = true;
+        } else if (std::strcmp(argv[i], "--data-dir") == 0 && i + 1 < argc) {
+            data_dir = argv[++i];
+        } else if (std::strcmp(argv[i], "--window-config") == 0 && i + 1 < argc) {
+            override_window_config = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--window-mode") == 0 && i + 1 < argc) {
+            override_window_mode = std::atoi(argv[++i]);
         } else {
             std::fprintf(stderr, "Unknown option: %s\n", argv[i]);
             print_usage(argv[0]);
@@ -50,48 +72,81 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
-        std::fprintf(stderr, "[error] SDL_Init failed: %s\n", SDL_GetError());
-        return 1;
+    // 1. Load tsu_han.cfg read-only (falls back to Config_SetDefaults VA 0x0045A130).
+    osaka::platform::AppConfig cfg = osaka::platform::AppConfig::defaults();
+    std::string err;
+    const fs::path cfg_path = data_dir / "tsu_han.cfg";
+    if (fs::exists(cfg_path)) {
+        if (osaka::platform::load_cfg_file(cfg_path, cfg, &err)) {
+            std::printf("[osaka-sim] Loaded %s (preset=%d, mode=%d, sound=%d, cam=%d, hirahira=%d)\n",
+                        cfg_path.string().c_str(),
+                        cfg.window_config,
+                        cfg.window_mode,
+                        cfg.sound_mode,
+                        cfg.camera_mode,
+                        cfg.hirahira_mode);
+        } else {
+            std::fprintf(stderr, "[warn] %s; using defaults\n", err.c_str());
+        }
+    }
+    if (override_window_config >= 0 && override_window_config <= 2) {
+        cfg.window_config = override_window_config;
+    }
+    if (override_window_mode >= 0 && override_window_mode <= 2) {
+        cfg.window_mode = override_window_mode;
     }
 
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
-    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
-
-    SDL_Window* window = SDL_CreateWindow(
-        kAppTitle,
-        SDL_WINDOWPOS_CENTERED,
-        SDL_WINDOWPOS_CENTERED,
-        kDefaultWidth,
-        kDefaultHeight,
-        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN);
-
-    if (window == nullptr) {
-        std::fprintf(stderr, "[error] SDL_CreateWindow failed: %s\n", SDL_GetError());
-        SDL_Quit();
-        return 1;
+    // 2. Load tsu_han.dat read-only for status summary.
+    osaka::platform::SaveData save{};
+    const fs::path dat_path = data_dir / "tsu_han.dat";
+    if (fs::exists(dat_path)) {
+        if (osaka::platform::load_dat_file(dat_path, save, &err)) {
+            size_t unlocked = 0;
+            for (const auto& item : save.items) {
+                if (item.count > 0) {
+                    ++unlocked;
+                }
+            }
+            std::printf("[osaka-sim] Loaded %s (money=%d, items=%zu, unlocked=%zu)\n",
+                        dat_path.string().c_str(),
+                        save.money,
+                        save.items.size(),
+                        unlocked);
+        } else {
+            std::fprintf(stderr, "[warn] %s\n", err.c_str());
+        }
     }
 
-    SDL_GLContext gl_context = SDL_GL_CreateContext(window);
-    if (gl_context == nullptr) {
-        std::fprintf(stderr, "[error] SDL_GL_CreateContext (OpenGL 3.3 Core) failed: %s\n", SDL_GetError());
-        SDL_DestroyWindow(window);
-        SDL_Quit();
-        return 1;
+    // 3. Load Clipper BMP mask if Window&Clip mode is requested.
+    osaka::platform::ClipperMask clipper_mask;
+    const osaka::platform::ClipperMask* mask_ptr = nullptr;
+    if (cfg.is_clipper_mode()) {
+        if (const auto* clip_desc = osaka::assets::find_archive("clipper00")) {
+            osaka::assets::BinArchive clip_arch;
+            if (clip_arch.load(data_dir, *clip_desc, &err) &&
+                osaka::platform::load_clipper_mask(clip_arch,
+                                                   static_cast<uint32_t>(cfg.window_width()),
+                                                   static_cast<uint32_t>(cfg.window_height()),
+                                                   clipper_mask,
+                                                   &err)) {
+                mask_ptr = &clipper_mask;
+            } else {
+                std::fprintf(stderr, "[warn] Clipper mask unavailable (%s); using standard window\n",
+                             err.c_str());
+            }
+        }
     }
 
-    SDL_GL_SetSwapInterval(1);
+    // 4. Create SDL2 + OpenGL 3.3 Core window via PlatformWindow.
+    osaka::platform::PlatformWindow window;
+    if (!window.create(cfg, kAppTitle, mask_ptr, &err)) {
+        std::fprintf(stderr, "[error] %s\n", err.c_str());
+        return 1;
+    }
 
     osaka::gl::Functions gl_funcs{};
     if (!osaka::gl::load(gl_funcs)) {
         std::fprintf(stderr, "[error] Failed to load OpenGL 3.3 Core functions.\n");
-        SDL_GL_DeleteContext(gl_context);
-        SDL_DestroyWindow(window);
-        SDL_Quit();
         return 1;
     }
 
@@ -100,57 +155,66 @@ int main(int argc, char* argv[]) {
     const auto* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
     const auto* glsl = reinterpret_cast<const char*>(glGetString(GL_SHADING_LANGUAGE_VERSION));
 
-    std::printf("[osaka-sim] OpenGL initialized:\n"
-                "  Vendor:   %s\n"
-                "  Renderer: %s\n"
-                "  Version:  %s\n"
-                "  GLSL:     %s\n",
+    std::printf("[osaka-sim] Window %dx%d | Mode=%d | Clipper=%s\n"
+                "[osaka-sim] OpenGL: %s / %s / %s (GLSL %s)\n"
+                "[osaka-sim] Keys: 1/2/3=Preset | F11=Fullscreen | Drag=Move | ESC=Quit\n",
+                cfg.window_width(),
+                cfg.window_height(),
+                cfg.window_mode,
+                window.clipper_active() ? "active" : "fallback/off",
                 vendor ? vendor : "(unknown)",
                 renderer ? renderer : "(unknown)",
                 version ? version : "(unknown)",
                 glsl ? glsl : "(unknown)");
 
-    // Validate VAO creation/deletion to confirm an active Core 3.3 pipeline.
-    GLuint dummy_vao = 0;
-    gl_funcs.GenVertexArrays(1, &dummy_vao);
-    gl_funcs.BindVertexArray(dummy_vao);
+    osaka::platform::InputState input;
+    osaka::platform::MonotonicClock clock;
 
     bool running = true;
     while (running) {
-        SDL_Event ev{};
-        while (SDL_PollEvent(&ev) != 0) {
-            if (ev.type == SDL_QUIT) {
-                running = false;
-            } else if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_ESCAPE) {
-                running = false;
+        window.poll_events(input);
+        const double dt = clock.tick(0.1);
+        (void)dt;
+
+        if (input.quit_requested() || input.key_pressed(SDL_SCANCODE_ESCAPE)) {
+            running = false;
+        }
+        if (input.key_pressed(SDL_SCANCODE_F11)) {
+            window.set_fullscreen(!window.is_fullscreen());
+        }
+        if (!window.is_fullscreen()) {
+            if (input.key_pressed(SDL_SCANCODE_1)) {
+                cfg.window_config = 0;
+                window.set_window_size(cfg.window_width(), cfg.window_height());
+            } else if (input.key_pressed(SDL_SCANCODE_2)) {
+                cfg.window_config = 1;
+                window.set_window_size(cfg.window_width(), cfg.window_height());
+            } else if (input.key_pressed(SDL_SCANCODE_3)) {
+                cfg.window_config = 2;
+                window.set_window_size(cfg.window_width(), cfg.window_height());
+            }
+            if (input.mouse_down(osaka::platform::MouseButton::Left) && !cfg.is_position_fixed()) {
+                window.move_by(input.mouse_dx(), input.mouse_dy());
             }
         }
 
-        int drawable_w = 0;
-        int drawable_h = 0;
-        SDL_GL_GetDrawableSize(window, &drawable_w, &drawable_h);
+        int drawable_w = 1;
+        int drawable_h = 1;
+        window.drawable_size(drawable_w, drawable_h);
         glViewport(0, 0, drawable_w, drawable_h);
 
         glClearColor(0.11f, 0.23f, 0.34f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-        SDL_GL_SwapWindow(window);
+        window.swap_buffers();
 
         if (smoke_test) {
             running = false;
         }
     }
 
-    gl_funcs.BindVertexArray(0);
-    gl_funcs.DeleteVertexArrays(1, &dummy_vao);
-
     const GLenum gl_err = glGetError();
     if (gl_err != GL_NO_ERROR) {
         std::fprintf(stderr, "[warn] GL error at shutdown: 0x%04X\n", static_cast<unsigned>(gl_err));
     }
-
-    SDL_GL_DeleteContext(gl_context);
-    SDL_DestroyWindow(window);
-    SDL_Quit();
     return 0;
 }

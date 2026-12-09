@@ -81,6 +81,34 @@ target_link_libraries(osaka_render
         osaka_warnings
 )
 
+add_library(osaka_platform STATIC
+    src/platform/config.cpp
+    src/platform/save_data.cpp
+    src/platform/clock.cpp
+    src/platform/input.cpp
+    src/platform/clipper.cpp
+    src/platform/window.cpp
+)
+
+target_include_directories(osaka_platform
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+if(TARGET SDL2::SDL2)
+    target_link_libraries(osaka_platform PUBLIC SDL2::SDL2)
+else()
+    target_include_directories(osaka_platform PUBLIC ${SDL2_INCLUDE_DIRS})
+    target_link_libraries(osaka_platform PUBLIC ${SDL2_LIBRARIES})
+endif()
+
+target_link_libraries(osaka_platform
+    PUBLIC
+        osaka_assets
+    PRIVATE
+        osaka_warnings
+)
+
 add_executable(osaka-sim
     src/main.cpp
 )
@@ -91,6 +119,7 @@ endif()
 
 target_link_libraries(osaka-sim
     PRIVATE
+        osaka_platform
         osaka_render
         osaka_warnings
 )
