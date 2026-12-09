@@ -18,3 +18,17 @@ target_link_libraries(hgm_inspect
         osaka_hg
         osaka_warnings
 )
+
+add_executable(hg_viewer
+    hg_viewer/main.cpp
+)
+
+if(WIN32 AND TARGET SDL2::SDL2main)
+    target_link_libraries(hg_viewer PRIVATE SDL2::SDL2main)
+endif()
+
+target_link_libraries(hg_viewer
+    PRIVATE
+        osaka_render
+        osaka_warnings
+)
