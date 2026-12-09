@@ -147,7 +147,9 @@ bool PlatformWindow::create_internal(const AppConfig& cfg,
         has_cached_mask_ = true;
     }
 
-    Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN;
+    // Create hidden first so XShape mask, GL context, and target position are applied
+    // before X11/WM maps the window (avoids top-left teleport flash during reconfigure).
+    Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN;
     if (cfg.is_topmost()) {
         flags |= SDL_WINDOW_ALWAYS_ON_TOP;
     }
@@ -194,6 +196,10 @@ bool PlatformWindow::create_internal(const AppConfig& cfg,
         }
     }
 
+    if (!cfg.is_fullscreen()) {
+        SDL_SetWindowPosition(window_, pos_x, pos_y);
+    }
+
     gl_ctx_ = SDL_GL_CreateContext(window_);
     if (gl_ctx_ == nullptr) {
         if (error_out) {
@@ -205,6 +211,7 @@ bool PlatformWindow::create_internal(const AppConfig& cfg,
     ++gl_context_gen_;
     SDL_GL_SetSwapInterval(1);
     install_hit_test();
+    SDL_ShowWindow(window_);
     return true;
 }
 
