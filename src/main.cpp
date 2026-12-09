@@ -1,6 +1,10 @@
-// OsakaSimulatorRecomp - Phase 7 playable SDL2/OpenGL 3.3 Core host
-// Integrates Platform, Audio (25 WAVs), Render (room/Osaka/ending), Engine (camera/cloth/raycast),
-// UI (BitmapFont/ConfigMenu/ScreenSaver), and Game (85-item inventory, Osaka FSM, TSU_HANTV, Ending).
+// OsakaSimulatorRecomp - Playable SDL2/OpenGL 3.3 Core host
+// Authentic desktop-pet gameplay loop matching App_System_FrameTick (VA 0x00459880):
+// - 3D Room + unlocked animated props (model00.bin) + Day/Evening/Night clock
+// - Autonomous Osaka FSM + real model04.bin 3D outfit meshes + OSAKA.hgm accessories
+// - Clickable 3D TSU_HANTV broadcast (Chiyo-chichi, TVAnimateTexture, 8-digit MoneyDial, 3D item showcase)
+// - Clickable 3D CONFIGMENU.hgm panel (right-click) with live window/audio/camera/save controls
+// - Optional debug overlay & developer shortcuts gated behind --debug or F3.
 
 #include "assets/bin_archive.h"
 #include "assets/bin_manifest.h"
@@ -11,6 +15,7 @@
 #include "game/ending_sequence.h"
 #include "game/item_catalog.h"
 #include "game/osaka_fsm.h"
+#include "game/room_props.h"
 #include "game/tsuhan_tv.h"
 #include "hg/hg_loader.h"
 #include "platform/clipper.h"
@@ -35,22 +40,23 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr const char* kAppTitle = "Osaka Simulator - Recomp (Phase 7)";
+constexpr const char* kAppTitle = "Osaka Simulator";
 constexpr const char* kAppVersion = "0.1.0-phase7";
 
 void print_usage(const char* argv0) {
     std::printf(
         "Usage: %s [options]\n"
-        "  --data-dir <dir>       Read-only game directory (default: \"Osaka Simulator FINAL\")\n"
-        "  --save-dir <dir>       Writable save directory outside data-dir (default: \"build/user_save\")\n"
-        "  --window-config <0..2> Override WindowConfig preset (0=640, 1=800, 2=1200/1280)\n"
-        "  --window-mode <0..2>   Override WindowMode (0=Window&Clip, 1=Window, 2=Fullscreen)\n"
-        "  --routine <id>         Start with a specific Osaka routine (e.g. chair, chairRide, kotatsu)\n"
+        "  --data-dir <dir>           Read-only game directory (default: \"Osaka Simulator FINAL\")\n"
+        "  --save-dir <dir>           Writable save directory outside data-dir (default: \"build/user_save\")\n"
+        "  --window-config <0..2>     Override WindowConfig preset (0=640, 1=800, 2=1200/1280)\n"
+        "  --window-mode <0..2>       Override WindowMode (0=Window&Clip, 1=Window, 2=Fullscreen)\n"
+        "  --routine <id>             Start with a specific Osaka routine (e.g. chair, chairRide, kotatsu)\n"
         "  --time <day|evening|night> Override room time of day\n"
-        "  --no-audio             Use Null audio backend\n"
-        "  --smoke-test           Render 1 frame and exit without saving\n"
-        "  --version              Print build version and exit\n"
-        "  --help                 Show this help message\n",
+        "  --debug                    Enable debug HUD overlay and developer hotkeys (also toggle with F3)\n"
+        "  --no-audio                 Use Null audio backend\n"
+        "  --smoke-test               Render 1 frame and exit without saving\n"
+        "  --version                  Print build version and exit\n"
+        "  --help                     Show this help message\n",
         argv0);
 }
 
@@ -75,6 +81,7 @@ int main(int argc, char* argv[]) {
     std::string override_time;
     int override_window_config = -1;
     int override_window_mode = -1;
+    bool debug_mode = false;
     bool no_audio = false;
     bool smoke_test = false;
 
@@ -91,6 +98,8 @@ int main(int argc, char* argv[]) {
             smoke_test = true;
         } else if (std::strcmp(argv[i], "--no-audio") == 0) {
             no_audio = true;
+        } else if (std::strcmp(argv[i], "--debug") == 0) {
+            debug_mode = true;
         } else if (std::strcmp(argv[i], "--data-dir") == 0 && i + 1 < argc) {
             data_dir = argv[++i];
         } else if (std::strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
@@ -170,7 +179,7 @@ int main(int argc, char* argv[]) {
         texture_archives.push_back(std::move(ta));
     }
 
-    // 3. Parse Room, Cloth, UI, Audio, and initialize GameSession.
+    // 3. Parse Room, RoomProps + Outfit Meshes, Cloth, UI, Audio, and GameSession.
     osaka::hg::HgFile room_file;
     osaka::hg::HgFile cloth_file;
     if (!load_hg_entry(model00, "ROOM", room_file, err) ||
@@ -182,6 +191,12 @@ int main(int argc, char* argv[]) {
     osaka::render::HgSceneState room_state;
     room_state.init_from_file(std::move(room_file));
     room_state.update_world_matrices();
+
+    osaka::game::RoomPropsManager room_props;
+    if (!room_props.init(model00, model04, &err)) {
+        std::fprintf(stderr, "[error] RoomPropsManager::init failed: %s\n", err.c_str());
+        return 1;
+    }
 
     osaka::engine::ClothSimulator cloth_sim;
     if (!cloth_file.geometries.empty() && !cloth_file.materials.empty()) {
@@ -212,6 +227,7 @@ int main(int argc, char* argv[]) {
         session.room_time().set_time_of_day(osaka::game::TimeOfDay::Night);
     }
     session.room_time().apply_to_room(room_state);
+    room_props.update(session.inventory(), session.osaka());
 
     osaka::ui::BitmapFont font;
     if (!font.load_from_archive(texture_archives[0], &err)) {
@@ -264,14 +280,19 @@ int main(int argc, char* argv[]) {
     osaka::render::HgGpuModel osaka_gpu;
     osaka::render::HgGpuModel endroll_gpu;
     osaka::render::HgGpuModel smoke_gpu;
+    osaka::render::HgGpuModel screensaver_gpu;
     uint64_t gl_gen = 0;
 
     auto init_gpu_resources = [&]() -> bool {
         renderer.reset_gpu_handles();
         room_gpu.reset_gpu_handles();
         osaka_gpu.reset_gpu_handles();
+        room_props.reset_gpu_handles();
+        config_menu.reset_gpu_handles();
+        session.shop().reset_gpu_handles();
         endroll_gpu.reset_gpu_handles();
         smoke_gpu.reset_gpu_handles();
+        screensaver_gpu.reset_gpu_handles();
         font.reset_gpu_handles();
         if (!osaka::gl::load(gl)) {
             return false;
@@ -284,8 +305,14 @@ int main(int argc, char* argv[]) {
         osaka_gpu.upload(gl, session.osaka().scene_state());
         session.inventory().apply_equipment_visuals(
             session.osaka().scene_state(), &osaka_gpu, session.osaka().face_index());
+        room_props.upload_gpu(gl);
+        config_menu.upload_gpu(gl);
+        session.shop().upload_gpu(gl);
         endroll_gpu.upload(gl, session.ending().endroll_scene());
         smoke_gpu.upload(gl, session.ending().smoke_scene());
+        if (!screen_saver.scene_state().nodes().empty()) {
+            screensaver_gpu.upload(gl, screen_saver.scene_state());
+        }
         if (font.is_loaded()) {
             font.init_gpu(gl, nullptr);
         }
@@ -303,42 +330,56 @@ int main(int argc, char* argv[]) {
     light.ambient = {0.45f, 0.45f, 0.48f};
     light.diffuse = {0.75f, 0.74f, 0.72f};
 
-    std::printf(
-        "[osaka-sim] Phase 7 ready | Yen:%d Items:%zu/%zu Time:%s\n"
-        "  Keys: LMB=Click Osaka | T=Shop | Enter/Space=Buy | Backspace=CloseShop\n"
-        "        O=Outfit | A=Accessory | N=NextRoutine | D=Day/Eve/Night | E=Ending\n"
-        "        M/RMB=Menu | C=Camera | H=Hirahira | 1/2/3=Preset | F11=Fullscreen | ESC=Quit\n",
-        session.inventory().money(),
-        session.inventory().unlocked_count(),
-        session.inventory().total_items(),
-        session.room_time().label());
+    if (debug_mode) {
+        std::printf(
+            "[osaka-sim] Debug mode ON | RMB=ConfigMenu | LMB=Click Osaka/Buy TV | F3=Toggle Debug\n"
+            "  Dev keys (F3): T=Shop | O=Outfit | A=Accessory | N=Routine | D=Time | E=Ending\n");
+    }
 
     osaka::platform::InputState input;
     osaka::platform::MonotonicClock clock;
     size_t manual_routine_idx = 0;
+    uint32_t last_completed_routines = session.osaka().completed_routines();
+
+    auto apply_window_reconfig = [&]() {
+        const bool want_fullscreen = cfg.is_fullscreen();
+        if (want_fullscreen != window.is_fullscreen()) {
+            if (window.set_fullscreen(want_fullscreen, nullptr) &&
+                window.gl_context_generation() != gl_gen) {
+                init_gpu_resources();
+            }
+        } else if (!want_fullscreen) {
+            if (window.reconfigure(cfg, load_mask_for_cfg(cfg), nullptr) &&
+                window.gl_context_generation() != gl_gen) {
+                init_gpu_resources();
+            }
+        }
+    };
 
     bool running = true;
     while (running) {
         window.poll_events(input);
         const float dt = static_cast<float>(clock.tick(0.1));
 
-        const bool had_input = input.mouse_pressed(osaka::platform::MouseButton::Left) ||
-                               input.mouse_pressed(osaka::platform::MouseButton::Right) ||
-                               input.mouse_dx() != 0 || input.mouse_dy() != 0 ||
-                               input.wheel_y() != 0;
-        if (had_input) {
+        const bool had_pointer_activity =
+            input.mouse_pressed(osaka::platform::MouseButton::Left) ||
+            input.mouse_pressed(osaka::platform::MouseButton::Right) ||
+            input.mouse_dx() != 0 || input.mouse_dy() != 0 || input.wheel_y() != 0;
+        if (had_pointer_activity) {
             screen_saver.notify_activity();
         }
 
         if (input.quit_requested()) {
             running = false;
         }
+        if (input.key_pressed(SDL_SCANCODE_F3)) {
+            debug_mode = !debug_mode;
+            screen_saver.notify_activity();
+        }
         if (input.key_pressed(SDL_SCANCODE_ESCAPE)) {
             screen_saver.notify_activity();
             if (session.ending().is_active()) {
                 session.ending().stop(&audio);
-            } else if (session.shop().is_active()) {
-                session.shop().dismiss_broadcast(&audio);
             } else if (config_menu.is_open()) {
                 config_menu.close(&audio);
             } else {
@@ -346,9 +387,12 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        // Standard window controls (F11 fullscreen, 1/2/3 presets).
         if (input.key_pressed(SDL_SCANCODE_F11)) {
             screen_saver.notify_activity();
-            if (window.set_fullscreen(!window.is_fullscreen(), nullptr) &&
+            const bool next_fs = !window.is_fullscreen();
+            cfg.window_mode = next_fs ? 2 : 0;
+            if (window.set_fullscreen(next_fs, nullptr) &&
                 window.gl_context_generation() != gl_gen) {
                 init_gpu_resources();
             }
@@ -361,83 +405,49 @@ int main(int argc, char* argv[]) {
             if (new_preset >= 0) {
                 screen_saver.notify_activity();
                 cfg.window_config = new_preset;
-                if (window.reconfigure(cfg, load_mask_for_cfg(cfg), nullptr) &&
-                    window.gl_context_generation() != gl_gen) {
-                    init_gpu_resources();
-                }
+                apply_window_reconfig();
             }
         }
 
-        if (input.key_pressed(SDL_SCANCODE_C)) {
+        // Right-click opens/closes real 3D CONFIGMENU.hgm panel (matches original UX).
+        if (!session.ending().is_active() &&
+            !config_menu.is_open() &&
+            input.mouse_pressed(osaka::platform::MouseButton::Right)) {
             screen_saver.notify_activity();
-            cfg.camera_mode = cfg.camera_mode ? 0 : 1;
-            camera.set_mode(cfg.camera_mode ? osaka::engine::CameraMode::Auto
-                                            : osaka::engine::CameraMode::Manual);
-            audio.play("kettei");
-        }
-        if (input.key_pressed(SDL_SCANCODE_H)) {
-            screen_saver.notify_activity();
-            cfg.hirahira_mode = cfg.hirahira_mode ? 0 : 1;
-            audio.play("kettei");
-        }
-        if (input.key_pressed(SDL_SCANCODE_D)) {
-            screen_saver.notify_activity();
-            const auto next_tod = static_cast<osaka::game::TimeOfDay>(
-                (static_cast<int>(session.room_time().current()) + 1) % 3);
-            session.room_time().set_time_of_day(next_tod);
-            session.room_time().apply_to_room(room_state);
-            audio.play("kettei");
-        }
-        if (input.key_pressed(SDL_SCANCODE_E)) {
-            screen_saver.notify_activity();
-            if (session.ending().is_active()) {
-                session.ending().stop(&audio);
-            } else {
-                session.shop().dismiss_broadcast(nullptr);
-                session.ending().start(&audio, nullptr);
-            }
+            config_menu.set_status(session.inventory().money(),
+                                   session.inventory().collection_ratio());
+            config_menu.open(&audio);
         }
 
-        if (!session.ending().is_active()) {
-            if (input.key_pressed(SDL_SCANCODE_M) ||
-                (!config_menu.is_open() && !session.shop().is_active() &&
-                 input.mouse_pressed(osaka::platform::MouseButton::Right))) {
+        // Developer-only shortcuts (active ONLY when --debug or F3 is enabled).
+        if (debug_mode && !config_menu.is_open()) {
+            if (input.key_pressed(SDL_SCANCODE_E)) {
                 screen_saver.notify_activity();
-                if (config_menu.is_open()) {
-                    config_menu.close(&audio);
+                if (session.ending().is_active()) {
+                    session.ending().stop(&audio);
                 } else {
-                    config_menu.set_status(session.inventory().money(),
-                                           session.inventory().collection_ratio());
-                    config_menu.open(&audio);
+                    session.shop().dismiss_broadcast(nullptr);
+                    session.ending().start(&audio, nullptr);
                 }
             }
-
-            if (!config_menu.is_open()) {
+            if (!session.ending().is_active()) {
+                if (input.key_pressed(SDL_SCANCODE_D)) {
+                    screen_saver.notify_activity();
+                    const auto next_tod = static_cast<osaka::game::TimeOfDay>(
+                        (static_cast<int>(session.room_time().current()) + 1) % 3);
+                    session.room_time().set_time_of_day(next_tod);
+                    session.room_time().apply_to_room(room_state);
+                    audio.play("kettei");
+                }
                 if (input.key_pressed(SDL_SCANCODE_T)) {
                     screen_saver.notify_activity();
                     if (!session.shop().is_active()) {
                         session.trigger_shop_broadcast(&audio);
-                    }
-                }
-                if (session.shop().is_active()) {
-                    if (input.key_pressed(SDL_SCANCODE_RETURN) ||
-                        input.key_pressed(SDL_SCANCODE_SPACE)) {
-                        screen_saver.notify_activity();
-                        const auto res = session.shop().purchase_current_offer(
-                            session.inventory(), &audio);
-                        if (res == osaka::game::PurchaseResult::Ok ||
-                            res == osaka::game::PurchaseResult::TriggeredEnding) {
-                            config_menu.set_status(session.inventory().money(),
-                                                   session.inventory().collection_ratio());
-                            if (!smoke_test) {
-                                session.save_progress(data_dir, save_dir, &camera, nullptr);
-                            }
-                        }
-                    } else if (input.key_pressed(SDL_SCANCODE_BACKSPACE)) {
-                        screen_saver.notify_activity();
+                    } else {
                         session.shop().dismiss_broadcast(&audio);
                     }
-                } else {
+                }
+                if (!session.shop().is_active()) {
                     if (input.key_pressed(SDL_SCANCODE_O)) {
                         screen_saver.notify_activity();
                         session.inventory().cycle_owned_outfit();
@@ -470,11 +480,21 @@ int main(int argc, char* argv[]) {
         int draw_h = 1;
         window.drawable_size(draw_w, draw_h);
         const float aspect = static_cast<float>(draw_w) / static_cast<float>(draw_h);
+        const float mx = static_cast<float>(input.mouse_x());
+        const float my = static_cast<float>(input.mouse_y());
 
+        // Modal input priority matching App_System_FrameTick (VA 0x00459880):
+        // 1. ConfigMenu (freezes simulation dt=0 while open)
+        // 2. TSU_HANTV Buy Button hit-test (VA 0x00426860)
+        // 3. Manual Camera drag/wheel & 3D Osaka click picking
+        float sim_dt = dt;
         if (config_menu.is_open() && !session.ending().is_active()) {
+            sim_dt = 0.0f;
+            const int32_t prev_preset = cfg.window_config;
+            const int32_t prev_mode = cfg.window_mode;
             const auto action = config_menu.handle_click(
-                static_cast<float>(input.mouse_x()),
-                static_cast<float>(input.mouse_y()),
+                mx,
+                my,
                 draw_w,
                 draw_h,
                 input.mouse_pressed(osaka::platform::MouseButton::Left),
@@ -483,102 +503,177 @@ int main(int argc, char* argv[]) {
                 &audio);
             if (action == osaka::ui::ConfigMenuAction::RequestExit) {
                 running = false;
+            } else if (action == osaka::ui::ConfigMenuAction::RequestClearSave) {
+                session.inventory().reset_new_game();
+                session.inventory().apply_equipment_visuals(
+                    session.osaka().scene_state(), &osaka_gpu, session.osaka().face_index());
+                config_menu.set_status(session.inventory().money(),
+                                       session.inventory().collection_ratio());
+                if (!smoke_test) {
+                    session.save_progress(data_dir, save_dir, &camera, nullptr);
+                }
+                cfg.clear_mode = 0;
             } else if (action == osaka::ui::ConfigMenuAction::ConfigChanged) {
                 camera.set_mode(cfg.camera_mode ? osaka::engine::CameraMode::Auto
                                                 : osaka::engine::CameraMode::Manual);
                 audio.set_enabled(cfg.sound_mode != 0);
+                if (cfg.window_config != prev_preset || cfg.window_mode != prev_mode) {
+                    apply_window_reconfig();
+                }
             }
         } else if (!session.ending().is_active()) {
-            if (camera.mode() == osaka::engine::CameraMode::Manual) {
-                const float drag_dx = input.mouse_down(osaka::platform::MouseButton::Left)
-                                          ? static_cast<float>(input.mouse_dx())
-                                          : 0.0f;
-                const float drag_dy = input.mouse_down(osaka::platform::MouseButton::Left)
-                                          ? static_cast<float>(input.mouse_dy())
-                                          : 0.0f;
-                camera.apply_manual_input(drag_dx, drag_dy, static_cast<float>(input.wheel_y()));
-            }
+            if (session.shop().is_active()) {
+                // Real mouse click on TSU_HANTV screen (TsuHanTV_HitTestBuyButton VA 0x00426860).
+                if (input.mouse_pressed(osaka::platform::MouseButton::Left) &&
+                    session.shop().hit_test_buy_button(mx, my, draw_w, draw_h)) {
+                    const osaka::game::ItemDef* bought = session.shop().current_offer();
+                    const auto res =
+                        session.shop().purchase_current_offer(session.inventory(), &audio);
+                    if (res == osaka::game::PurchaseResult::Ok ||
+                        res == osaka::game::PurchaseResult::TriggeredEnding) {
+                        // Immediately wear newly bought outfits/accessories on Osaka.
+                        if (bought != nullptr) {
+                            if (bought->category == osaka::game::ItemCategory::Outfit) {
+                                session.inventory().equip_outfit(bought->id);
+                            } else if (bought->category == osaka::game::ItemCategory::Accessory) {
+                                session.inventory().equip_accessory(bought->id);
+                            }
+                            session.inventory().apply_equipment_visuals(
+                                session.osaka().scene_state(),
+                                &osaka_gpu,
+                                session.osaka().face_index());
+                        }
+                        config_menu.set_status(session.inventory().money(),
+                                               session.inventory().collection_ratio());
+                        if (!smoke_test) {
+                            session.save_progress(data_dir, save_dir, &camera, nullptr);
+                        }
+                    }
+                }
+            } else {
+                if (camera.mode() == osaka::engine::CameraMode::Manual) {
+                    const float drag_dx = input.mouse_down(osaka::platform::MouseButton::Left)
+                                              ? static_cast<float>(input.mouse_dx())
+                                              : 0.0f;
+                    const float drag_dy = input.mouse_down(osaka::platform::MouseButton::Left)
+                                              ? static_cast<float>(input.mouse_dy())
+                                              : 0.0f;
+                    camera.apply_manual_input(drag_dx, drag_dy, static_cast<float>(input.wheel_y()));
+                }
 
-            // 3D raycast click on Osaka (koshi bounding sphere)
-            if (!session.shop().is_active() &&
-                input.mouse_pressed(osaka::platform::MouseButton::Left)) {
-                const auto view_proj_pick = camera.view_proj_matrix(aspect);
-                osaka::engine::Ray ray{};
-                if (osaka::engine::screen_to_world_ray(static_cast<float>(input.mouse_x()),
-                                                       static_cast<float>(input.mouse_y()),
-                                                       static_cast<float>(draw_w),
-                                                       static_cast<float>(draw_h),
-                                                       view_proj_pick,
-                                                       ray)) {
-                    const auto koshi = session.osaka().koshi_world_position();
-                    if (osaka::engine::intersect_ray_sphere(
-                            ray, {koshi.x, koshi.y + 15.0f, koshi.z}, 110.0f, nullptr)) {
-                        session.handle_osaka_click(&audio);
-                        session.inventory().apply_equipment_visuals(
-                            session.osaka().scene_state(),
-                            &osaka_gpu,
-                            session.osaka().face_index());
+                // 3D raycast click on Osaka (koshi bounding sphere).
+                if (input.mouse_pressed(osaka::platform::MouseButton::Left)) {
+                    const auto view_proj_pick = camera.view_proj_matrix(aspect);
+                    osaka::engine::Ray ray{};
+                    if (osaka::engine::screen_to_world_ray(mx,
+                                                           my,
+                                                           static_cast<float>(draw_w),
+                                                           static_cast<float>(draw_h),
+                                                           view_proj_pick,
+                                                           ray)) {
+                        const auto koshi = session.osaka().koshi_world_position();
+                        if (osaka::engine::intersect_ray_sphere(
+                                ray, {koshi.x, koshi.y + 15.0f, koshi.z}, 110.0f, nullptr)) {
+                            session.handle_osaka_click(&audio);
+                            session.inventory().apply_equipment_visuals(
+                                session.osaka().scene_state(),
+                                &osaka_gpu,
+                                session.osaka().face_index());
+                        }
                     }
                 }
             }
         }
 
-        // Advance simulation
-        session.update(dt, room_state, &audio);
-        cloth_sim.step_unskinned(dt, cfg.hirahira_mode != 0);
-        screen_saver.update(dt);
+        // Advance simulation.
+        if (sim_dt > 0.0f) {
+            session.update(sim_dt, room_state, &audio);
+            room_props.update(session.inventory(), session.osaka());
+            cloth_sim.step_unskinned(sim_dt, cfg.hirahira_mode != 0);
+            screen_saver.update(sim_dt);
+
+            // Autonomous wardrobe variety: occasionally change into another owned outfit/accessory
+            // when Osaka completes a routine naturally.
+            if (session.osaka().completed_routines() != last_completed_routines) {
+                last_completed_routines = session.osaka().completed_routines();
+                if ((last_completed_routines % 3u) == 0u) {
+                    session.inventory().cycle_owned_outfit();
+                    session.inventory().apply_equipment_visuals(
+                        session.osaka().scene_state(), &osaka_gpu, session.osaka().face_index());
+                }
+            }
+        }
 
         const auto koshi = session.osaka().koshi_world_position();
-        camera.update_auto({koshi.x, koshi.y + 15.0f, koshi.z}, 1450.0f, dt);
+        camera.update_auto({koshi.x, koshi.y + 15.0f, koshi.z}, 1450.0f, sim_dt);
 
-        // Render frame
+        // Render Queue 1: 3D Perspective World (Room + Unlocked Props + Osaka + 3D Outfit OR Ending).
         glViewport(0, 0, draw_w, draw_h);
         if (session.ending().is_active()) {
             glClearColor(0.05f, 0.06f, 0.10f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             const auto end_view = osaka::render::mat4_look_at_lh(
                 {0.0f, 50.0f, -600.0f}, {0.0f, 50.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
-            const auto end_proj = osaka::render::mat4_perspective_lh_gl(
-                0.78539816f, aspect, 10.0f, 10000.0f);
+            const auto end_proj =
+                osaka::render::mat4_perspective_lh_gl(0.78539816f, aspect, 10.0f, 10000.0f);
             const auto end_vp = osaka::render::mat4_mul(end_view, end_proj);
-            renderer.draw_scene(gl, session.ending().endroll_scene(), endroll_gpu, end_vp, light, false);
-            renderer.draw_scene(gl, session.ending().smoke_scene(), smoke_gpu, end_vp, light, false);
+            renderer.draw_scene(
+                gl, session.ending().endroll_scene(), endroll_gpu, end_vp, light, false);
+            renderer.draw_scene(
+                gl, session.ending().smoke_scene(), smoke_gpu, end_vp, light, false);
         } else {
             glClearColor(0.55f, 0.72f, 0.88f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             const auto view_proj = camera.view_proj_matrix(aspect);
+
             renderer.draw_scene(gl, room_state, room_gpu, view_proj, light, false);
+            room_props.draw_room_props(gl, renderer, view_proj, light);
             renderer.draw_scene(
                 gl, session.osaka().scene_state(), osaka_gpu, view_proj, light, false);
+            room_props.draw_osaka_outfit(
+                gl, renderer, session.inventory(), session.osaka().scene_state(), view_proj, light);
+
+            // Render Queue 2: 3D Orthographic UI Overlays (cameraIndi VA 0x00452D30).
+            if (session.shop().is_active()) {
+                session.shop().draw(gl, renderer, &room_props, draw_w, draw_h);
+            }
+            if (config_menu.is_open()) {
+                config_menu.set_status(session.inventory().money(),
+                                       session.inventory().collection_ratio());
+                config_menu.draw(gl, renderer, cfg, mx, my, draw_w, draw_h);
+            } else if (screen_saver.is_active() && !session.shop().is_active() &&
+                       !screensaver_gpu.geometries().empty()) {
+                const float w = static_cast<float>(std::max(1, draw_w));
+                const float h = static_cast<float>(std::max(1, draw_h));
+                const auto ui_vp = osaka::render::mat4_ortho_ui_gl(w * 100.0f, h * 100.0f);
+                osaka::render::LightParams ui_light;
+                ui_light.ambient = {1.0f, 1.0f, 1.0f};
+                ui_light.diffuse = {0.0f, 0.0f, 0.0f};
+                glClear(GL_DEPTH_BUFFER_BIT);
+                renderer.draw_scene(
+                    gl, screen_saver.scene_state(), screensaver_gpu, ui_vp, ui_light, false,
+                    nullptr, true);
+            }
         }
 
-        // HUD overlay
-        if (font.is_loaded()) {
+        // Optional Debug HUD (ONLY visible when --debug or F3 is enabled).
+        if (debug_mode && font.is_loaded()) {
             const float white[4] = {1.0f, 1.0f, 1.0f, 1.0f};
             const float yellow[4] = {1.0f, 0.95f, 0.45f, 1.0f};
             if (session.ending().is_active()) {
                 char end_hud[160]{};
                 std::snprintf(end_hud,
                               sizeof(end_hud),
-                              "ENDING ROLL  %.1fs / %.1fs\n[ESC] SKIP TO ROOM",
+                              "[DEBUG] ENDING  %.1fs / %.1fs  [ESC] SKIP",
                               session.ending().elapsed_seconds(),
                               session.ending().total_duration_seconds());
-                font.draw_text(gl, end_hud, 20.0f, 20.0f, 1.0f, draw_w, draw_h, yellow);
-            } else if (config_menu.is_open()) {
-                font.draw_text(gl,
-                               config_menu.build_overlay_text(cfg),
-                               24.0f,
-                               24.0f,
-                               1.0f,
-                               draw_w,
-                               draw_h,
-                               white);
+                font.draw_text(gl, end_hud, 16.0f, 16.0f, 0.85f, draw_w, draw_h, yellow);
             } else if (session.shop().is_active()) {
                 font.draw_text(gl,
                                session.shop().build_hud_text(session.inventory()),
-                               20.0f,
-                               20.0f,
-                               1.0f,
+                               16.0f,
+                               16.0f,
+                               0.85f,
                                draw_w,
                                draw_h,
                                yellow);
@@ -588,16 +683,16 @@ int main(int argc, char* argv[]) {
                 char hud[256]{};
                 std::snprintf(hud,
                               sizeof(hud),
-                              "YEN:%d  ITEMS:%zu/%zu  TIME:%s  CAM:%s\n"
-                              "ACT:%s  OUTFIT:%s  [T]SHOP [O]OUTFIT [A]ACCE [M]MENU",
+                              "[F3 DEBUG] YEN:%d  ITEMS:%zu/%zu  PROPS:%zu  TIME:%s\n"
+                              "ACT:%s  OUTFIT:%s  [T]TV [O]OUTFIT [A]ACCE [N]ACT [D]TIME [E]END",
                               session.inventory().money(),
                               session.inventory().unlocked_count(),
                               session.inventory().total_items(),
+                              room_props.visible_prop_count(),
                               session.room_time().label(),
-                              cfg.camera_mode ? "AUTO" : "MAN",
                               routine ? routine->id : "idle",
-                              outfit ? outfit->id : "default");
-                font.draw_text(gl, hud, 16.0f, 16.0f, 1.0f, draw_w, draw_h, white);
+                              outfit ? outfit->id : "none");
+                font.draw_text(gl, hud, 12.0f, 12.0f, 0.75f, draw_w, draw_h, white);
             }
         }
 
@@ -613,8 +708,12 @@ int main(int argc, char* argv[]) {
 
     session.ending().stop(&audio);
     font.destroy_gpu(gl);
+    screensaver_gpu.destroy(gl);
     smoke_gpu.destroy(gl);
     endroll_gpu.destroy(gl);
+    session.shop().destroy_gpu(gl);
+    config_menu.destroy_gpu(gl);
+    room_props.destroy_gpu(gl);
     osaka_gpu.destroy(gl);
     room_gpu.destroy(gl);
     renderer.destroy(gl);
