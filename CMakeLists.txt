@@ -177,6 +177,31 @@ target_link_libraries(osaka_ui
         osaka_warnings
 )
 
+add_library(osaka_game STATIC
+    src/game/item_catalog.cpp
+    src/game/osaka_fsm.cpp
+    src/game/tsuhan_tv.cpp
+    src/game/ending_sequence.cpp
+)
+
+target_include_directories(osaka_game
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_link_libraries(osaka_game
+    PUBLIC
+        osaka_assets
+        osaka_audio
+        osaka_engine
+        osaka_hg
+        osaka_platform
+        osaka_render
+        osaka_ui
+    PRIVATE
+        osaka_warnings
+)
+
 add_executable(osaka-sim
     src/main.cpp
 )
@@ -189,6 +214,7 @@ target_link_libraries(osaka-sim
     PRIVATE
         osaka_audio
         osaka_engine
+        osaka_game
         osaka_platform
         osaka_render
         osaka_ui
