@@ -67,6 +67,21 @@ add_test(
     COMMAND $<TARGET_FILE:test_platform>
 )
 
+add_executable(test_audio
+    test_audio.cpp
+)
+
+target_link_libraries(test_audio
+    PRIVATE
+        osaka_audio
+        osaka_warnings
+)
+
+add_test(
+    NAME audio_unit
+    COMMAND $<TARGET_FILE:test_audio>
+)
+
 set(OSAKA_ORIG_DATA_DIR "${CMAKE_SOURCE_DIR}/Osaka Simulator FINAL")
 if(EXISTS "${OSAKA_ORIG_DATA_DIR}/model/model00.bin")
     add_test(
@@ -90,6 +105,21 @@ if(EXISTS "${OSAKA_ORIG_DATA_DIR}/model/model00.bin")
             --data-dir "${OSAKA_ORIG_DATA_DIR}"
             --tmp-dir "${CMAKE_BINARY_DIR}/test_platform_tmp"
     )
+
+    add_test(
+        NAME audio_validate_all_25_wavs
+        COMMAND $<TARGET_FILE:test_audio> --data-dir "${OSAKA_ORIG_DATA_DIR}"
+    )
+
+    if(TARGET sound_test)
+        add_test(
+            NAME sound_test_list
+            COMMAND $<TARGET_FILE:sound_test> --list
+        )
+        set_tests_properties(sound_test_list PROPERTIES
+            PASS_REGULAR_EXPRESSION "Audio Catalog \\(25 entries\\)"
+        )
+    endif()
 
     if(TARGET bin_extractor)
         add_test(
