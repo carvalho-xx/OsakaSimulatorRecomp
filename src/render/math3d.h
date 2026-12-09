@@ -28,6 +28,13 @@ struct Vec4 {
     float w = 1.0f;
 };
 
+struct Quat {
+    float w = 1.0f;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
 struct Mat4 {
     float m[4][4] = {
         {1.0f, 0.0f, 0.0f, 0.0f},
@@ -152,6 +159,134 @@ inline Mat4 mat4_hg_trs(const float t[3], const float r[3], const float s[3]) {
     const Mat4 m_s = mat4_scale(s[0], s[1], s[2]);
     const Mat4 m_r = mat4_mul(mat4_mul(mat4_rot_x_lh(r[0]), mat4_rot_y_lh(r[1])),
                               mat4_rot_z_lh(r[2]));
+    const Mat4 m_t = mat4_translate(t[0], t[1], t[2]);
+    return mat4_mul(mat4_mul(m_s, m_r), m_t);
+}
+
+// Converts a row-vector D3D8 LH rotation matrix (Rx * Ry * Rz) into a unit quaternion.
+inline Quat quat_from_rot_mat_lh(const Mat4& r) {
+    // Transpose 3x3 from row-vector to column-vector convention for Shepperd's method.
+    const float m00 = r.m[0][0];
+    const float m01 = r.m[1][0];
+    const float m02 = r.m[2][0];
+    const float m10 = r.m[0][1];
+    const float m11 = r.m[1][1];
+    const float m12 = r.m[2][1];
+    const float m20 = r.m[0][2];
+    const float m21 = r.m[1][2];
+    const float m22 = r.m[2][2];
+
+    Quat q{};
+    const float trace = m00 + m11 + m22;
+    if (trace > 0.0f) {
+        const float s = std::sqrt(trace + 1.0f) * 2.0f;
+        q.w = 0.25f * s;
+        q.x = (m21 - m12) / s;
+        q.y = (m02 - m20) / s;
+        q.z = (m10 - m01) / s;
+    } else if (m00 > m11 && m00 > m22) {
+        const float s = std::sqrt(1.0f + m00 - m11 - m22) * 2.0f;
+        q.w = (m21 - m12) / s;
+        q.x = 0.25f * s;
+        q.y = (m01 + m10) / s;
+        q.z = (m02 + m20) / s;
+    } else if (m11 > m22) {
+        const float s = std::sqrt(1.0f + m11 - m00 - m22) * 2.0f;
+        q.w = (m02 - m20) / s;
+        q.x = (m01 + m10) / s;
+        q.y = 0.25f * s;
+        q.z = (m12 + m21) / s;
+    } else {
+        const float s = std::sqrt(1.0f + m22 - m00 - m11) * 2.0f;
+        q.w = (m10 - m01) / s;
+        q.x = (m02 + m20) / s;
+        q.y = (m12 + m21) / s;
+        q.z = 0.25f * s;
+    }
+
+    const float len = std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
+    if (len > 1e-7f) {
+        const float inv = 1.0f / len;
+        q.w *= inv;
+        q.x *= inv;
+        q.y *= inv;
+        q.z *= inv;
+    }
+    return q;
+}
+
+inline Quat quat_from_hg_euler(const float r[3]) {
+    const Mat4 m_r = mat4_mul(mat4_mul(mat4_rot_x_lh(r[0]), mat4_rot_y_lh(r[1])),
+                              mat4_rot_z_lh(r[2]));
+    return quat_from_rot_mat_lh(m_r);
+}
+
+inline Quat quat_slerp(Quat q0, Quat q1, float u) {
+    float dot = q0.w * q1.w + q0.x * q1.x + q0.y * q1.y + q0.z * q1.z;
+    if (dot < 0.0f) {
+        q1.w = -q1.w;
+        q1.x = -q1.x;
+        q1.y = -q1.y;
+        q1.z = -q1.z;
+        dot = -dot;
+    }
+    if (dot > 0.9995f) {
+        Quat q{
+            q0.w + u * (q1.w - q0.w),
+            q0.x + u * (q1.x - q0.x),
+            q0.y + u * (q1.y - q0.y),
+            q0.z + u * (q1.z - q0.z),
+        };
+        const float inv = 1.0f / std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
+        return {q.w * inv, q.x * inv, q.y * inv, q.z * inv};
+    }
+    if (dot > 1.0f) {
+        dot = 1.0f;
+    }
+    const float theta0 = std::acos(dot);
+    const float sin0 = std::sin(theta0);
+    const float s0 = std::sin((1.0f - u) * theta0) / sin0;
+    const float s1 = std::sin(u * theta0) / sin0;
+    return {
+        s0 * q0.w + s1 * q1.w,
+        s0 * q0.x + s1 * q1.x,
+        s0 * q0.y + s1 * q1.y,
+        s0 * q0.z + s1 * q1.z,
+    };
+}
+
+// Converts a unit quaternion back to a row-vector D3D8 LH rotation matrix.
+inline Mat4 mat4_from_quat_lh(Quat q) {
+    const float xx = q.x * q.x;
+    const float yy = q.y * q.y;
+    const float zz = q.z * q.z;
+    const float xy = q.x * q.y;
+    const float xz = q.x * q.z;
+    const float yz = q.y * q.z;
+    const float wx = q.w * q.x;
+    const float wy = q.w * q.y;
+    const float wz = q.w * q.z;
+
+    Mat4 r{};
+    // Transpose of column-vector rotation matrix -> row-vector convention.
+    r.m[0][0] = 1.0f - 2.0f * (yy + zz);
+    r.m[1][0] = 2.0f * (xy - wz);
+    r.m[2][0] = 2.0f * (xz + wy);
+
+    r.m[0][1] = 2.0f * (xy + wz);
+    r.m[1][1] = 1.0f - 2.0f * (xx + zz);
+    r.m[2][1] = 2.0f * (yz - wx);
+
+    r.m[0][2] = 2.0f * (xz - wy);
+    r.m[1][2] = 2.0f * (yz + wx);
+    r.m[2][2] = 1.0f - 2.0f * (xx + yy);
+    return r;
+}
+
+// Exact Hg_Transform local matrix with quaternion rotation: S * R(q) * T.
+inline Mat4 mat4_hg_tqs(const float t[3], Quat q, const float s[3]) {
+    const Mat4 m_s = mat4_scale(s[0], s[1], s[2]);
+    const Mat4 m_r = mat4_from_quat_lh(q);
     const Mat4 m_t = mat4_translate(t[0], t[1], t[2]);
     return mat4_mul(mat4_mul(m_s, m_r), m_t);
 }

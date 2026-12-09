@@ -179,6 +179,7 @@ int main(int argc, char* argv[]) {
     }
 
     osaka::hg::HgFile current_anim;
+    float current_anim_dur = 0.0f;
     auto load_anim_by_index = [&](size_t idx) -> bool {
         const auto bytes = anim00.entry_bytes(idx);
         osaka::hg::HgFile parsed;
@@ -189,7 +190,12 @@ int main(int argc, char* argv[]) {
                          aerr.c_str());
             return false;
         }
+        float max_dur = 0.0f;
+        for (const auto& c : parsed.anim_curves) {
+            max_dur = std::max(max_dur, c.total_duration());
+        }
         current_anim = std::move(parsed);
+        current_anim_dur = max_dur;
         current_anim_idx = idx;
         return true;
     };
@@ -394,6 +400,9 @@ int main(int argc, char* argv[]) {
 
         if (!anim_paused) {
             anim_frame += dt * kAnimFps;
+            if (current_anim_dur > 0.0f && anim_frame >= current_anim_dur) {
+                anim_frame = std::fmod(anim_frame, current_anim_dur);
+            }
         }
 
         osaka_state.reset_to_rest_pose();
@@ -406,7 +415,7 @@ int main(int argc, char* argv[]) {
         osaka_state.set_node_current_translation("maruKage", koshi_pos.x, 1.0f, koshi_pos.z);
         osaka_state.update_world_matrices();
 
-        cam_target = {koshi_pos.x, koshi_pos.y + 15.0f, koshi_pos.z};
+        cam_target = {koshi_pos.x, std::max(koshi_pos.y + 15.0f, 15.0f), koshi_pos.z};
 
         int draw_w = 0;
         int draw_h = 0;

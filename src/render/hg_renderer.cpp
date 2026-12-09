@@ -139,6 +139,8 @@ void HgSceneState::reset_to_rest_pose() {
         std::memcpy(n.cur_t, n.rest_t, sizeof(n.cur_t));
         std::memcpy(n.cur_r, n.rest_r, sizeof(n.cur_r));
         std::memcpy(n.cur_s, n.rest_s, sizeof(n.cur_s));
+        n.cur_q = Quat{};
+        n.use_cur_quat = false;
     }
 }
 
@@ -151,13 +153,38 @@ size_t HgSceneState::apply_animation(const osaka::hg::HgFile& anim_file, float t
         max_dur = std::max(max_dur, c.total_duration());
     }
 
+    // Matches Hg_AnimClip_Apply (VA 0x0045D3F0) time wrapping into [0, max_dur).
     float eval_t = time;
-    if (loop && max_dur > 0.0f) {
-        eval_t = std::fmod(time, max_dur);
-        if (eval_t < 0.0f) {
-            eval_t += max_dur;
+    if (max_dur > 0.0f) {
+        if (loop) {
+            eval_t = std::fmod(time, max_dur);
+            if (eval_t < 0.0f) {
+                eval_t += max_dur;
+            }
+            if (eval_t >= max_dur) {
+                eval_t = 0.0f;
+            }
+        } else {
+            eval_t = std::clamp(time, 0.0f, max_dur);
         }
     }
+
+    // Original MotionPlayer_Update (VA 0x00403460) truncates playback time to integer
+    // frames via __ftol (VA 0x004034F4) because Maya-exported .hga Euler curves contain
+    // 1-frame gimbal equivalence flips (e.g. (0, ry, 0) <-> (pi, pi-ry, pi)) and +-2pi
+    // branch cuts on osakaRoot and limb joints.
+    // For smooth sub-frame playback without 1-frame flips, sample Euler triples at the
+    // bracketing integer frames [t0, t1] and SLERP in SO(3).
+    const float t0 = std::floor(eval_t);
+    const float frac = eval_t - t0;
+    const bool has_frac = (frac > 1e-6f);
+    const float t1 = (max_dur > 0.0f) ? std::min(t0 + 1.0f, max_dur) : (t0 + 1.0f);
+
+    struct RotBracket {
+        float r0[3] = {0.0f, 0.0f, 0.0f};
+        float r1[3] = {0.0f, 0.0f, 0.0f};
+    };
+    std::unordered_map<size_t, RotBracket> rot_brackets;
 
     size_t applied = 0;
     for (const auto& ch : anim_file.anim_channels) {
@@ -173,51 +200,75 @@ size_t HgSceneState::apply_animation(const osaka::hg::HgFile& anim_file, float t
             continue;
         }
 
-        RuntimeNode& node = nodes_[static_cast<size_t>(nit->second)];
-        const float val = cit->second->evaluate(eval_t);
+        const size_t node_idx = static_cast<size_t>(nit->second);
+        RuntimeNode& node = nodes_[node_idx];
+        const auto* curve = cit->second;
+
         switch (ch.property_id) {
         case 0:
-            node.cur_t[0] = val;
+            node.cur_t[0] = curve->evaluate(eval_t);
             break;
         case 1:
-            node.cur_t[1] = val;
+            node.cur_t[1] = curve->evaluate(eval_t);
             break;
         case 2:
-            node.cur_t[2] = val;
+            node.cur_t[2] = curve->evaluate(eval_t);
             break;
         case 3:
-            node.cur_r[0] = val;
-            break;
         case 4:
-            node.cur_r[1] = val;
+        case 5: {
+            const uint32_t axis = ch.property_id - 3u;
+            if (!has_frac) {
+                node.cur_r[axis] = curve->evaluate(eval_t);
+                node.use_cur_quat = false;
+            } else {
+                auto it = rot_brackets.find(node_idx);
+                if (it == rot_brackets.end()) {
+                    RotBracket rb;
+                    std::memcpy(rb.r0, node.cur_r, sizeof(rb.r0));
+                    std::memcpy(rb.r1, node.cur_r, sizeof(rb.r1));
+                    it = rot_brackets.emplace(node_idx, rb).first;
+                }
+                it->second.r0[axis] = curve->evaluate(t0);
+                it->second.r1[axis] = curve->evaluate(t1);
+            }
             break;
-        case 5:
-            node.cur_r[2] = val;
-            break;
+        }
         case 6:
-            node.cur_s[0] = val;
+            node.cur_s[0] = curve->evaluate(eval_t);
             break;
         case 7:
-            node.cur_s[1] = val;
+            node.cur_s[1] = curve->evaluate(eval_t);
             break;
         case 8:
-            node.cur_s[2] = val;
+            node.cur_s[2] = curve->evaluate(eval_t);
             break;
         case 9:
-            node.cur_visible = (val >= 0.5f);
+            node.cur_visible = (curve->evaluate(eval_t) >= 0.5f);
             break;
         default:
             continue;
         }
         ++applied;
     }
+
+    for (const auto& [node_idx, rb] : rot_brackets) {
+        RuntimeNode& node = nodes_[node_idx];
+        const Quat q0 = quat_from_hg_euler(rb.r0);
+        const Quat q1 = quat_from_hg_euler(rb.r1);
+        node.cur_q = quat_slerp(q0, q1, frac);
+        node.use_cur_quat = true;
+        std::memcpy(node.cur_r, (frac < 0.5f) ? rb.r0 : rb.r1, sizeof(node.cur_r));
+    }
+
     return applied;
 }
 
 void HgSceneState::update_world_matrices(const Mat4& root_transform) {
     // nodes_ is flattened in preorder (parents strictly precede children).
     for (auto& n : nodes_) {
-        const Mat4 local = mat4_hg_trs(n.cur_t, n.cur_r, n.cur_s);
+        const Mat4 local = n.use_cur_quat ? mat4_hg_tqs(n.cur_t, n.cur_q, n.cur_s)
+                                          : mat4_hg_trs(n.cur_t, n.cur_r, n.cur_s);
         bool vis = n.cur_visible;
         const auto ov = vis_overrides_.find(n.name);
         if (ov != vis_overrides_.end()) {

@@ -50,6 +50,8 @@ public:
         float cur_t[3] = {0.0f, 0.0f, 0.0f};
         float cur_r[3] = {0.0f, 0.0f, 0.0f};
         float cur_s[3] = {1.0f, 1.0f, 1.0f};
+        Quat cur_q{};
+        bool use_cur_quat = false;
 
         Mat4 inv_bind = mat4_identity();
         Mat4 world = mat4_identity();

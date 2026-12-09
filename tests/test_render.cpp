@@ -87,6 +87,50 @@ void test_math3d_unit() {
     if (std::fabs(view.m[3][2] - 10.0f) > 1e-5f) {
         fail("mat4_look_at_lh failed forward +Z mapping");
     }
+
+    // Quaternion round-trip against Hg Euler order Rx * Ry * Rz.
+    const float euler[3] = {0.35f, -1.25f, 2.15f};
+    const float zero_t[3] = {0.0f, 0.0f, 0.0f};
+    const float one_s[3] = {1.0f, 1.0f, 1.0f};
+    const Mat4 m_euler = mat4_hg_trs(zero_t, euler, one_s);
+    const Mat4 m_quat = mat4_hg_tqs(zero_t, quat_from_hg_euler(euler), one_s);
+    float max_qerr = 0.0f;
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            max_qerr = std::max(max_qerr, std::fabs(m_euler.m[r][c] - m_quat.m[r][c]));
+        }
+    }
+    if (max_qerr > 1e-5f) {
+        fail("Quaternion round-trip mismatch vs Rx*Ry*Rz: err=" + std::to_string(max_qerr));
+    }
+
+    // Verify SLERP stays upright across a Maya gimbal-equivalence flip:
+    // (rx=0, ry=2.935, rz=0.007) <-> (rx=pi, ry=0.206, rz=pi).
+    const float e0[3] = {0.0f, 2.935f, 0.007f};
+    const float e1[3] = {3.14159265f, 0.20659265f, 3.136f};
+    const Quat q_mid = quat_slerp(quat_from_hg_euler(e0), quat_from_hg_euler(e1), 0.5f);
+    const Mat4 m_mid = mat4_from_quat_lh(q_mid);
+    // Up axis (+Y row) must stay pointing upward (+Y > 0.99), never flipped to -Y.
+    if (m_mid.m[1][1] < 0.99f) {
+        fail("quat_slerp flipped upside down across gimbal-equivalence boundary: up.y=" +
+             std::to_string(m_mid.m[1][1]));
+    }
+
+    // Verify HgAnimCurve::evaluate binary search at all segment boundaries.
+    osaka::hg::HgAnimCurve curve;
+    curve.segments = {
+        {0.0f, 2.0f, 10.0f, 1.0f},
+        {2.0f, 3.0f, -6.0f, 11.0f},
+    };
+    if (std::fabs(curve.evaluate(-1.0f) - 1.0f) > 1e-5f ||
+        std::fabs(curve.evaluate(0.0f) - 1.0f) > 1e-5f ||
+        std::fabs(curve.evaluate(1.0f) - 6.0f) > 1e-5f ||
+        std::fabs(curve.evaluate(2.0f) - 11.0f) > 1e-5f ||
+        std::fabs(curve.evaluate(3.5f) - 8.0f) > 1e-5f ||
+        std::fabs(curve.evaluate(5.0f) - 5.0f) > 1e-5f ||
+        std::fabs(curve.evaluate(9.0f) - 5.0f) > 1e-5f) {
+        fail("HgAnimCurve::evaluate binary-search boundary mismatch");
+    }
 }
 
 void test_glsl_sources() {
@@ -233,6 +277,125 @@ void test_all_252_tgas_and_osaka_skinning(const fs::path& data_dir) {
                 alpha_tgas,
                 max_bind_err,
                 applied);
+
+    // 5. Regression test: verify koshi continuity and no 1-frame floor flips across 100%
+    //    of duration (including fractional frames, t = duration - eps, t = duration, and wrap t = 0)
+    //    on looping clips with Maya Euler gimbal-equivalence flips and across all 180 animations.
+    auto vec3_dist = [](osaka::render::Vec3 a, osaka::render::Vec3 b) {
+        const float dx = a.x - b.x;
+        const float dy = a.y - b.y;
+        const float dz = a.z - b.z;
+        return std::sqrt(dx * dx + dy * dy + dz * dz);
+    };
+
+    const char* kLoopContinuityClips[] = {
+        "OSAKACHAIR00",
+        "OSAKACHAIRRIDE00",
+        "OSAKACHAIRRIDE01",
+        "OSAKASEGWAY04",
+        "OSAKASEGWAY06",
+    };
+
+    for (const char* clip_key : kLoopContinuityClips) {
+        osaka::hg::HgFile clip;
+        if (!osaka::hg::parse_hg_stream(anim00.find(clip_key), clip, 0xFFFFFFFFu, &err)) {
+            fail(std::string(clip_key) + ": parse failed: " + err);
+            continue;
+        }
+        float dur = 0.0f;
+        for (const auto& c : clip.anim_curves) {
+            dur = std::max(dur, c.total_duration());
+        }
+        if (dur <= 0.0f) {
+            fail(std::string(clip_key) + ": zero duration");
+            continue;
+        }
+
+        auto eval_koshi = [&](float t) {
+            state.reset_to_rest_pose();
+            state.apply_animation(clip, t, true);
+            state.update_world_matrices();
+            return state.node_world_position("koshi");
+        };
+
+        const int steps = static_cast<int>(dur * 4.0f);
+        float min_y = 1e9f;
+        float max_step = 0.0f;
+        osaka::render::Vec3 prev = eval_koshi(0.0f);
+        min_y = std::min(min_y, prev.y);
+
+        for (int i = 1; i <= steps + 1; ++i) {
+            const float t = static_cast<float>(i) * 0.25f;
+            const auto pos = eval_koshi(t);
+            if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z)) {
+                fail(std::string(clip_key) + ": non-finite koshi position");
+                break;
+            }
+            min_y = std::min(min_y, pos.y);
+            max_step = std::max(max_step, vec3_dist(pos, prev));
+            prev = pos;
+        }
+
+        // Also check exact boundary points: t = dur - 1e-4, t = dur, t = 0.
+        const auto pos_before_end = eval_koshi(dur - 1e-4f);
+        const auto pos_at_end = eval_koshi(dur);
+        const auto pos_at_zero = eval_koshi(0.0f);
+        const float seam_err = vec3_dist(pos_before_end, pos_at_zero);
+        const float wrap_err = vec3_dist(pos_at_end, pos_at_zero);
+
+        if (min_y < 20.0f) {
+            fail(std::string(clip_key) + ": koshi sank/flipped toward floor (min_y=" +
+                 std::to_string(min_y) + ")");
+        }
+        if (max_step > 5.0f) {
+            fail(std::string(clip_key) + ": koshi 0.25-frame spike detected (max_step=" +
+                 std::to_string(max_step) + " cm)");
+        }
+        if (seam_err > 1.0f || wrap_err > 1e-4f) {
+            fail(std::string(clip_key) + ": loop seam discontinuity (seam=" +
+                 std::to_string(seam_err) + ", wrap=" + std::to_string(wrap_err) + ")");
+        }
+    }
+
+    // Sweep all 180 .hga clips at integer and half-integer frames (0, 0.5, ..., dur)
+    // to ensure koshi never flips below the floor (y < 0) in any animation.
+    const auto* anim_desc = anim00.descriptor();
+    size_t checked_clips = 0;
+    float global_min_y = 1e9f;
+    for (size_t idx = 0; idx < anim_desc->entry_count; ++idx) {
+        osaka::hg::HgFile clip;
+        if (!osaka::hg::parse_hg_stream(anim00.entry_bytes(idx), clip, 0xFFFFFFFFu, &err)) {
+            fail(std::string(anim_desc->entries[idx].key) + ": parse failed: " + err);
+            continue;
+        }
+        float dur = 0.0f;
+        for (const auto& c : clip.anim_curves) {
+            dur = std::max(dur, c.total_duration());
+        }
+        if (dur <= 0.0f) {
+            continue;
+        }
+        const int half_steps = static_cast<int>(dur * 2.0f);
+        for (int s = 0; s <= half_steps; ++s) {
+            const float t = static_cast<float>(s) * 0.5f;
+            state.reset_to_rest_pose();
+            state.apply_animation(clip, t, true);
+            state.update_world_matrices();
+            const auto pos = state.node_world_position("koshi");
+            if (!std::isfinite(pos.y) || pos.y < 0.0f) {
+                fail(std::string(anim_desc->entries[idx].key) + ": koshi below floor at t=" +
+                     std::to_string(t) + " (y=" + std::to_string(pos.y) + ")");
+                break;
+            }
+            global_min_y = std::min(global_min_y, pos.y);
+        }
+        ++checked_clips;
+    }
+
+    std::printf("[ok] Koshi continuity verified across 5 looping clips (0.25f step + seam) "
+                "and all %zu animations in animation00.bin (global min koshi.y=%.2f cm)\n",
+                checked_clips,
+                global_min_y);
 }
 
 } // namespace

@@ -559,24 +559,36 @@ float HgAnimCurve::total_duration() const {
 }
 
 float HgAnimCurve::evaluate(float time) const {
+    // Matches Hg_AnimCurve_Sample (VA 0x0045D090): binary search for the last segment
+    // with start_time <= time, then linear interpolation clamped to [0, total_duration].
     if (segments.empty()) {
         return 0.0f;
     }
     if (time <= segments.front().start_time) {
         return segments.front().start_value;
     }
-    for (const auto& seg : segments) {
-        const float end_t = seg.start_time + seg.duration;
-        if (time <= end_t) {
-            if (seg.duration <= 0.0f) {
-                return seg.start_value;
-            }
-            const float u = (time - seg.start_time) / seg.duration;
-            return seg.start_value + seg.delta * u;
+
+    size_t lo = 0;
+    size_t hi = segments.size() - 1u;
+    while (hi - lo >= 2u) {
+        const size_t mid = lo + (hi - lo) / 2u;
+        if (segments[mid].start_time < time) {
+            lo = mid;
+        } else {
+            hi = mid;
         }
     }
-    const auto& last = segments.back();
-    return last.start_value + last.delta;
+    const size_t idx = (segments[hi].start_time <= time) ? hi : lo;
+    const auto& seg = segments[idx];
+    const float end_t = seg.start_time + seg.duration;
+    if (time >= end_t) {
+        return seg.start_value + seg.delta;
+    }
+    if (seg.duration <= 0.0f) {
+        return seg.start_value;
+    }
+    const float u = (time - seg.start_time) / seg.duration;
+    return seg.start_value + seg.delta * u;
 }
 
 uint32_t calc_vertex_stride(uint32_t fvf_mask) {
