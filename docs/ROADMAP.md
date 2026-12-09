@@ -269,6 +269,7 @@ Baseado em [01-triagem.md](01-triagem.md) e no reconhecimento direto do binário
 
 ### Entregável e Validação
 - **Entregável:**
+  - **Anti-Aliasing (MSAA 4x):** habilitar `SDL_GL_MULTISAMPLEBUFFERS=1` / `SDL_GL_MULTISAMPLESAMPLES=4` + `glEnable(GL_MULTISAMPLE)` na criação do contexto SDL2/OpenGL com fallback gracioso para `0` amostras quando o driver/compositor não suportar, eliminando serrilhado nas bordas 3D.
   - Suporte completo a CLI (`--data-dir <caminho>`, `--save-dir <caminho>`, overrides de resolução/janela).
   - Build reproduzível para **Linux x86_64** (GCC/Clang) e **Windows x64** (MSVC / cross-compile MinGW-w64), opcionalmente com pipeline CI.
   - `README.md` atualizado com instruções claras de compilação, uso dos assets originais do usuário e controles.

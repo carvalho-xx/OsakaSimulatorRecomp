@@ -169,3 +169,10 @@ Validado diretamente sobre todas as 57 juntas de `model04/OSAKA.hgm` com erro m�
 | `0x0046CEA0` | `Hg_MaterialLambertDY2WS_Ctor` | Construtor de material `shader_type = 6` (cloth dynamics 2WS) |
 | `0x0046E750` | `Hg_MaterialLambertDY3WS_Ctor` | Construtor de material `shader_type = 7` (cloth dynamics 3WS) |
 | `0x0046B280` | `Hg_MaterialLambertDY4WS_Ctor` | Construtor de material `shader_type = 8` (cloth dynamics 4WS) |
+
+---
+
+## 7. Polimento Planejado (Fase 8): Anti-Aliasing (MSAA 4x)
+
+- O executável original D3D8 não ativa MSAA por padrão em todos os modos de janela (`D3DMULTISAMPLE_NONE`), produzindo serrilhado visível nas silhuetas 3D de `osaka.hgm` e `room.hgm`.
+- Na etapa de polimento (Fase 8), habilitar **MSAA 4x** na criação do contexto SDL2/OpenGL (`SDL_GL_MULTISAMPLEBUFFERS = 1`, `SDL_GL_MULTISAMPLESAMPLES = 4`, `glEnable(GL_MULTISAMPLE)`) com **fallback gracioso** (tentar 4x → 2x → 0x caso `SDL_CreateWindow` ou `SDL_GL_CreateContext` falhe em GPUs/compositors sem suporte).
