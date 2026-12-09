@@ -61,3 +61,12 @@ O banco do Ghidra conectado a `tsu_han.exe` (ImageBase fixo `0x00400000`) é a f
   - Tratar nomes de arquivos internos de forma case-insensitive e normalizar separadores `/` e `\` (os assets originais misturam `.tga` e `.TGA`).
   - Lidar explicitamente com texto **Shift-JIS (CP932)** em `tsu_han.cfg` e strings originais.
 - **Validação incremental**: cada fase do `docs/ROADMAP.md` só é considerada concluída quando seu entregável compila sem erros e passa nos critérios de validação definidos.
+
+---
+
+## 5. Política de Git e Commits
+
+- **Commits pequenos, atômicos e frequentes**: faça um commit dedicado a cada entrega ou alteração lógica concluída, utilizando **Conventional Commits** (`docs:`, `feat:`, `fix:`, `build:`, `test:`, `refactor:`).
+- **Verificação obrigatória antes de commitar**: rode `git status` antes de cada commit para garantir que nenhum arquivo de `Osaka Simulator FINAL/`, `analysis/` ou `build/` esteja no staging. **NUNCA** utilize `git add -f`.
+- **Qualidade garantida antes do commit**: só faça commit de código após compilar sem erros e passar em todos os testes da etapa correspondente.
+- **Push apenas sob demanda**: **NUNCA** execute `git push` automaticamente sem autorização explícita do usuário.
