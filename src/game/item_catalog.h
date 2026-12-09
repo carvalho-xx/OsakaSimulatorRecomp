@@ -18,7 +18,7 @@ namespace osaka::game {
 enum class ItemCategory : uint8_t {
     RoomItem = 0,  // Interactive furniture / toys (4x shop weight in VA 0x004452F0)
     Outfit = 1,    // Uniforms & swimwear (1x shop weight)
-    Accessory = 2, // Hats, ears, glasses, wings under headAcce (1x shop weight)
+    Accessory = 2, // Hats, ears, glasses, wings, tails in OSAKA.hgm (1x shop weight)
     Ending = 3,    // Special "ending" item offered once all 84 other items are owned
 };
 
@@ -32,8 +32,16 @@ struct ItemDef {
     const char* skin_arm;
     const char* skin_leg;
     const char* skin_neck;
-    // Optional OSAKA.hgm scene node name for Accessory visibility toggling.
+    // Exact OSAKA.hgm scene node name for Accessory visibility toggling (verified via hgm_inspect).
     const char* accessory_node;
+    // Exact model04.bin outfit mesh key (e.g. "DYNAMICSCLOTHPINK", "MINISKIRT") and texture override.
+    const char* outfit_model;
+    const char* outfit_tex;
+    // Exact model00.bin room prop key (e.g. "CHAIR", "KOTATSU", "TV") for RoomItem props.
+    const char* room_model;
+    // Exact texture01.bin TV showcase image ("tv_item*.tga") and outfit preview ("clothR_*.tga").
+    const char* tv_item_tex;
+    const char* cloth_sprite_tex;
 };
 
 // Returns the exact 85-item catalog in alphabetical order matching tsu_han.dat.

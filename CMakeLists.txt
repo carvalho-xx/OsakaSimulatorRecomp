@@ -180,6 +180,7 @@ target_link_libraries(osaka_ui
 add_library(osaka_game STATIC
     src/game/item_catalog.cpp
     src/game/osaka_fsm.cpp
+    src/game/room_props.cpp
     src/game/tsuhan_tv.cpp
     src/game/ending_sequence.cpp
 )

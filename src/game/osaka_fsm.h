@@ -62,6 +62,7 @@ public:
     const RoutineDef* current_routine() const { return current_routine_; }
     RoutinePhase current_phase() const { return phase_; }
     const std::string& current_anim_key() const { return current_anim_key_; }
+    const osaka::hg::HgFile* current_anim() const { return current_anim_; }
     float current_anim_frame() const { return anim_frame_; }
     float current_anim_duration() const { return current_anim_dur_; }
     uint32_t completed_routines() const { return completed_routines_; }
