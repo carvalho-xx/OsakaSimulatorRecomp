@@ -1,1 +1,60 @@
+cmake_minimum_required(VERSION 3.16)
 
+project(OsakaSimulatorRecomp
+    VERSION 0.1.0
+    DESCRIPTION "Native Linux/Windows port of Osaka Simulator (tsu_han.exe)"
+    LANGUAGES C CXX
+)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(OSAKA_BUILD_TOOLS "Build auxiliary inspection/extraction tools" ON)
+option(OSAKA_BUILD_TESTS "Build automated tests" ON)
+
+find_package(SDL2 REQUIRED)
+find_package(OpenGL REQUIRED)
+
+add_library(osaka_warnings INTERFACE)
+if(MSVC)
+    target_compile_options(osaka_warnings INTERFACE /W4 /permissive-)
+else()
+    target_compile_options(osaka_warnings INTERFACE -Wall -Wextra -Wpedantic)
+endif()
+
+add_executable(osaka-sim
+    src/main.cpp
+    src/render/gl_loader.cpp
+)
+
+target_include_directories(osaka-sim
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+if(TARGET SDL2::SDL2)
+    target_link_libraries(osaka-sim PRIVATE SDL2::SDL2)
+    if(WIN32 AND TARGET SDL2::SDL2main)
+        target_link_libraries(osaka-sim PRIVATE SDL2::SDL2main)
+    endif()
+else()
+    target_include_directories(osaka-sim PRIVATE ${SDL2_INCLUDE_DIRS})
+    target_link_libraries(osaka-sim PRIVATE ${SDL2_LIBRARIES})
+endif()
+
+target_link_libraries(osaka-sim
+    PRIVATE
+        OpenGL::GL
+        osaka_warnings
+)
+
+if(OSAKA_BUILD_TOOLS)
+    add_subdirectory(tools)
+endif()
+
+if(OSAKA_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
