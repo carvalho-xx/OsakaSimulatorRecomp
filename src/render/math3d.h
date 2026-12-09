@@ -337,4 +337,28 @@ inline Mat4 mat4_perspective_lh_gl(float fov_y_rad, float aspect, float z_near, 
     return r;
 }
 
+// Orthographic UI camera view-projection matching Hg_SceneManager_Ctor cameraIndi (VA 0x00452D30):
+// Camera sits at (0, 0, eye_z) looking down -Z (+X right, +Y up), covering [-w/2..+w/2] x [-h/2..+h/2].
+// Closer objects (larger +Z toward eye_z) map to smaller OpenGL depth NDC in [-1, +1].
+inline Mat4 mat4_ortho_ui_gl(float width_units,
+                             float height_units,
+                             float eye_z = 50000.0f,
+                             float z_near = 1.0f,
+                             float z_far = 100000.0f) {
+    Mat4 r{};
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            r.m[i][j] = 0.0f;
+        }
+    }
+    const float inv_z = 1.0f / (z_far - z_near);
+    r.m[0][0] = 2.0f / width_units;
+    r.m[1][1] = 2.0f / height_units;
+    // z_view = eye_z - z_world; z_ndc = 2*(z_view - z_near)/(z_far - z_near) - 1
+    r.m[2][2] = -2.0f * inv_z;
+    r.m[3][2] = (2.0f * (eye_z - z_near) * inv_z) - 1.0f;
+    r.m[3][3] = 1.0f;
+    return r;
+}
+
 } // namespace osaka::render

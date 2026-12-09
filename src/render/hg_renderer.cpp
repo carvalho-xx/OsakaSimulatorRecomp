@@ -324,6 +324,10 @@ void HgSceneState::set_node_visible_override(std::string_view name, bool visible
     vis_overrides_[std::string(name)] = visible;
 }
 
+void HgSceneState::clear_visible_overrides() {
+    vis_overrides_.clear();
+}
+
 void HgSceneState::set_node_rest_scale(std::string_view name, float sx, float sy, float sz) {
     const int idx = find_node(name);
     if (idx < 0) {
@@ -352,6 +356,32 @@ void HgSceneState::set_node_current_translation(std::string_view name,
     n.cur_t[2] = tz;
 }
 
+void HgSceneState::set_node_current_rotation(std::string_view name,
+                                             float rx,
+                                             float ry,
+                                             float rz) {
+    const int idx = find_node(name);
+    if (idx < 0) {
+        return;
+    }
+    auto& n = nodes_[static_cast<size_t>(idx)];
+    n.cur_r[0] = rx;
+    n.cur_r[1] = ry;
+    n.cur_r[2] = rz;
+    n.use_cur_quat = false;
+}
+
+void HgSceneState::set_node_current_scale(std::string_view name, float sx, float sy, float sz) {
+    const int idx = find_node(name);
+    if (idx < 0) {
+        return;
+    }
+    auto& n = nodes_[static_cast<size_t>(idx)];
+    n.cur_s[0] = sx;
+    n.cur_s[1] = sy;
+    n.cur_s[2] = sz;
+}
+
 Vec3 HgSceneState::node_world_position(std::string_view name) const {
     const int idx = find_node(name);
     if (idx < 0) {
@@ -359,6 +389,15 @@ Vec3 HgSceneState::node_world_position(std::string_view name) const {
     }
     const auto& w = nodes_[static_cast<size_t>(idx)].world;
     return {w.m[3][0], w.m[3][1], w.m[3][2]};
+}
+
+Vec3 HgSceneState::node_rest_translation(std::string_view name) const {
+    const int idx = find_node(name);
+    if (idx < 0) {
+        return {0.0f, 0.0f, 0.0f};
+    }
+    const auto& n = nodes_[static_cast<size_t>(idx)];
+    return {n.rest_t[0], n.rest_t[1], n.rest_t[2]};
 }
 
 // --- TextureCache ---
@@ -549,12 +588,25 @@ void HgGpuModel::set_texture_override(std::string_view logical_tex_name,
     tex_overrides_[std::string(logical_tex_name)] = std::string(tga_filename);
 }
 
+void HgGpuModel::set_material_texture_override(std::string_view material_name,
+                                               std::string_view tga_filename) {
+    mat_tex_overrides_[std::string(material_name)] = std::string(tga_filename);
+}
+
 void HgGpuModel::clear_texture_overrides() {
     tex_overrides_.clear();
+    mat_tex_overrides_.clear();
 }
 
 std::string HgGpuModel::resolve_texture_filename(const HgSceneState& state,
-                                                 std::string_view logical_tex_name) const {
+                                                 std::string_view logical_tex_name,
+                                                 std::string_view material_name) const {
+    if (!material_name.empty()) {
+        const auto mov = mat_tex_overrides_.find(std::string(material_name));
+        if (mov != mat_tex_overrides_.end()) {
+            return mov->second;
+        }
+    }
     const auto ov = tex_overrides_.find(std::string(logical_tex_name));
     if (ov != tex_overrides_.end()) {
         return ov->second;
@@ -598,7 +650,9 @@ void HgRenderer::draw_scene(const osaka::gl::Functions& gl,
                             const HgGpuModel& gpu_model,
                             const Mat4& view_proj,
                             const LightParams& light,
-                            bool wireframe) {
+                            bool wireframe,
+                            const HgSceneState* skeleton_override,
+                            bool force_double_sided) {
     gl.UseProgram(shader_.program);
     gl.UniformMatrix4fv(shader_.u_view_proj, 1, GL_FALSE, view_proj.data());
     gl.Uniform1i(shader_.u_light_mode, static_cast<int>(light.mode));
@@ -650,7 +704,8 @@ void HgRenderer::draw_scene(const osaka::gl::Functions& gl,
                 continue;
             }
             const auto& mat = state.file().materials[static_cast<size_t>(midx)];
-            const std::string tfile = gpu_model.resolve_texture_filename(state, mat.texture_name);
+            const std::string tfile =
+                gpu_model.resolve_texture_filename(state, mat.texture_name, mat.name);
             const auto tex = textures_.get_or_load(gl, tfile);
 
             const bool is_trans = tex.has_alpha || (mat.color0[3] < 0.99f);
@@ -683,7 +738,7 @@ void HgRenderer::draw_scene(const osaka::gl::Functions& gl,
         }
 
         for (const auto& item : batch) {
-            if (item.geom->double_sided) {
+            if (force_double_sided || item.geom->double_sided) {
                 glDisable(GL_CULL_FACE);
             } else {
                 glEnable(GL_CULL_FACE);
@@ -699,7 +754,8 @@ void HgRenderer::draw_scene(const osaka::gl::Functions& gl,
             gl.Uniform4fv(shader_.u_material_color, 1, item.mat->color0);
 
             if (is_skinned) {
-                state.compute_bone_palette(*item.mat, bone_palette);
+                const HgSceneState& skel = (skeleton_override != nullptr) ? *skeleton_override : state;
+                skel.compute_bone_palette(*item.mat, bone_palette);
                 const GLsizei count =
                     static_cast<GLsizei>(std::min<size_t>(bone_palette.size(), 64u));
                 if (count > 0) {

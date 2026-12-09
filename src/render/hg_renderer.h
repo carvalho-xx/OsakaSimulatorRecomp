@@ -83,15 +83,19 @@ public:
 
     // Optional per-node visibility override (e.g. toggling sky domes or accessories).
     void set_node_visible_override(std::string_view name, bool visible);
+    void clear_visible_overrides();
 
     // Sets a node's rest scale (persists across reset_to_rest_pose, e.g. osakaRoot = 16.66f at VA 0x0042E5B7).
     void set_node_rest_scale(std::string_view name, float sx, float sy, float sz);
 
-    // Sets a node's current translation directly (e.g. maruKage tracking koshi at y=1.0f, VA 0x00445749).
+    // Sets a node's current TRS directly (e.g. maruKage tracking koshi, UI placement, MoneyDial rotation).
     void set_node_current_translation(std::string_view name, float tx, float ty, float tz);
+    void set_node_current_rotation(std::string_view name, float rx, float ry, float rz);
+    void set_node_current_scale(std::string_view name, float sx, float sy, float sz);
 
     // Returns the world-space translation of a node (or {0,0,0} if not found).
     Vec3 node_world_position(std::string_view name) const;
+    Vec3 node_rest_translation(std::string_view name) const;
 
 private:
     osaka::hg::HgFile file_;
@@ -146,17 +150,21 @@ public:
     void destroy(const osaka::gl::Functions& gl);
     void reset_gpu_handles();
 
-    // Override texture filename for a logical texture name (e.g. "osaka_skinBody" -> "osaka_skinAzmanga.tga").
+    // Override texture filename for a logical texture name (e.g. "osaka_skinBody" -> "osaka_skinAzmanga.tga")
+    // or directly by material name (e.g. "lambert10" -> "tv_item01_kotatsu.tga" in TSU_HANTV).
     void set_texture_override(std::string_view logical_tex_name, std::string_view tga_filename);
+    void set_material_texture_override(std::string_view material_name, std::string_view tga_filename);
     void clear_texture_overrides();
 
     const std::vector<GpuGeometry>& geometries() const { return geometries_; }
     std::string resolve_texture_filename(const HgSceneState& state,
-                                         std::string_view logical_tex_name) const;
+                                         std::string_view logical_tex_name,
+                                         std::string_view material_name = {}) const;
 
 private:
     std::vector<GpuGeometry> geometries_;
     std::unordered_map<std::string, std::string> tex_overrides_;
+    std::unordered_map<std::string, std::string> mat_tex_overrides_;
 };
 
 class HgRenderer {
@@ -172,7 +180,9 @@ public:
                     const HgGpuModel& gpu_model,
                     const Mat4& view_proj,
                     const LightParams& light,
-                    bool wireframe = false);
+                    bool wireframe = false,
+                    const HgSceneState* skeleton_override = nullptr,
+                    bool force_double_sided = false);
 
 private:
     HgShaderProgram shader_;
