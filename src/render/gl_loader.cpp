@@ -30,7 +30,12 @@ bool load(Functions& out_funcs) {
     ok &= load_proc(out_funcs.GenBuffers, "glGenBuffers");
     ok &= load_proc(out_funcs.BindBuffer, "glBindBuffer");
     ok &= load_proc(out_funcs.BufferData, "glBufferData");
+    ok &= load_proc(out_funcs.BufferSubData, "glBufferSubData");
     ok &= load_proc(out_funcs.DeleteBuffers, "glDeleteBuffers");
+
+    ok &= load_proc(out_funcs.EnableVertexAttribArray, "glEnableVertexAttribArray");
+    ok &= load_proc(out_funcs.VertexAttribPointer, "glVertexAttribPointer");
+    ok &= load_proc(out_funcs.VertexAttribIPointer, "glVertexAttribIPointer");
 
     ok &= load_proc(out_funcs.CreateShader, "glCreateShader");
     ok &= load_proc(out_funcs.ShaderSource, "glShaderSource");
@@ -46,6 +51,16 @@ bool load(Functions& out_funcs) {
     ok &= load_proc(out_funcs.GetProgramInfoLog, "glGetProgramInfoLog");
     ok &= load_proc(out_funcs.UseProgram, "glUseProgram");
     ok &= load_proc(out_funcs.DeleteProgram, "glDeleteProgram");
+
+    ok &= load_proc(out_funcs.GetUniformLocation, "glGetUniformLocation");
+    ok &= load_proc(out_funcs.Uniform1i, "glUniform1i");
+    ok &= load_proc(out_funcs.Uniform1f, "glUniform1f");
+    ok &= load_proc(out_funcs.Uniform3fv, "glUniform3fv");
+    ok &= load_proc(out_funcs.Uniform4fv, "glUniform4fv");
+    ok &= load_proc(out_funcs.UniformMatrix4fv, "glUniformMatrix4fv");
+
+    ok &= load_proc(out_funcs.ActiveTexture, "glActiveTexture");
+    ok &= load_proc(out_funcs.GenerateMipmap, "glGenerateMipmap");
     return ok;
 }
 

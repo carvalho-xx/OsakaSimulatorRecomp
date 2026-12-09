@@ -53,30 +53,45 @@ target_link_libraries(osaka_hg
         osaka_warnings
 )
 
-add_executable(osaka-sim
-    src/main.cpp
+add_library(osaka_render STATIC
     src/render/gl_loader.cpp
+    src/render/tga_loader.cpp
+    src/render/hg_shaders.cpp
+    src/render/hg_renderer.cpp
 )
 
-target_include_directories(osaka-sim
-    PRIVATE
+target_include_directories(osaka_render
+    PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
 if(TARGET SDL2::SDL2)
-    target_link_libraries(osaka-sim PRIVATE SDL2::SDL2)
-    if(WIN32 AND TARGET SDL2::SDL2main)
-        target_link_libraries(osaka-sim PRIVATE SDL2::SDL2main)
-    endif()
+    target_link_libraries(osaka_render PUBLIC SDL2::SDL2)
 else()
-    target_include_directories(osaka-sim PRIVATE ${SDL2_INCLUDE_DIRS})
-    target_link_libraries(osaka-sim PRIVATE ${SDL2_LIBRARIES})
+    target_include_directories(osaka_render PUBLIC ${SDL2_INCLUDE_DIRS})
+    target_link_libraries(osaka_render PUBLIC ${SDL2_LIBRARIES})
+endif()
+
+target_link_libraries(osaka_render
+    PUBLIC
+        osaka_assets
+        osaka_hg
+        OpenGL::GL
+    PRIVATE
+        osaka_warnings
+)
+
+add_executable(osaka-sim
+    src/main.cpp
+)
+
+if(WIN32 AND TARGET SDL2::SDL2main)
+    target_link_libraries(osaka-sim PRIVATE SDL2::SDL2main)
 endif()
 
 target_link_libraries(osaka-sim
     PRIVATE
-        osaka_assets
-        OpenGL::GL
+        osaka_render
         osaka_warnings
 )
 

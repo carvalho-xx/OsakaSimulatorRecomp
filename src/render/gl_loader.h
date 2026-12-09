@@ -17,7 +17,12 @@ struct Functions {
     PFNGLGENBUFFERSPROC GenBuffers = nullptr;
     PFNGLBINDBUFFERPROC BindBuffer = nullptr;
     PFNGLBUFFERDATAPROC BufferData = nullptr;
+    PFNGLBUFFERSUBDATAPROC BufferSubData = nullptr;
     PFNGLDELETEBUFFERSPROC DeleteBuffers = nullptr;
+
+    PFNGLENABLEVERTEXATTRIBARRAYPROC EnableVertexAttribArray = nullptr;
+    PFNGLVERTEXATTRIBPOINTERPROC VertexAttribPointer = nullptr;
+    PFNGLVERTEXATTRIBIPOINTERPROC VertexAttribIPointer = nullptr;
 
     PFNGLCREATESHADERPROC CreateShader = nullptr;
     PFNGLSHADERSOURCEPROC ShaderSource = nullptr;
@@ -33,6 +38,16 @@ struct Functions {
     PFNGLGETPROGRAMINFOLOGPROC GetProgramInfoLog = nullptr;
     PFNGLUSEPROGRAMPROC UseProgram = nullptr;
     PFNGLDELETEPROGRAMPROC DeleteProgram = nullptr;
+
+    PFNGLGETUNIFORMLOCATIONPROC GetUniformLocation = nullptr;
+    PFNGLUNIFORM1IPROC Uniform1i = nullptr;
+    PFNGLUNIFORM1FPROC Uniform1f = nullptr;
+    PFNGLUNIFORM3FVPROC Uniform3fv = nullptr;
+    PFNGLUNIFORM4FVPROC Uniform4fv = nullptr;
+    PFNGLUNIFORMMATRIX4FVPROC UniformMatrix4fv = nullptr;
+
+    PFNGLACTIVETEXTUREPROC ActiveTexture = nullptr;
+    PFNGLGENERATEMIPMAPPROC GenerateMipmap = nullptr;
 };
 
 // Loads required OpenGL 3.3 Core function pointers from the current SDL GL context.
