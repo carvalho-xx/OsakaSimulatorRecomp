@@ -1,6 +1,7 @@
 #include "game/tsuhan_tv.h"
 
 #include "hg/hg_loader.h"
+#include "render/math3d.h"
 
 #include <algorithm>
 #include <cmath>
@@ -9,6 +10,9 @@
 namespace osaka::game {
 
 namespace {
+
+constexpr float kDialStepRad = 0.6283185307f; // 2*pi/10 (_DAT_004e5648 in VA 0x00425F10)
+constexpr float kPreviewTiltX = 0.52359878f;  // 30 deg (0x3f060a8b in VA 0x00426090)
 
 float compute_anim_duration(const osaka::hg::HgFile& anim) {
     float max_dur = 0.0f;
@@ -69,6 +73,32 @@ bool TsuHanTVController::init(const osaka::assets::BinArchive& model01,
     scene_.update_world_matrices();
     has_scene_ = true;
 
+    // Optional companion 3D UI models in model01/animation01 (present in all original builds).
+    has_tv_tex_ = false;
+    const auto tv_tex_bytes = model01.find("TVANIMATETEXTURE");
+    const auto tv_tex_anim_bytes = animation01.find("TVANIMATETEXTURE");
+    if (!tv_tex_bytes.empty() && !tv_tex_anim_bytes.empty()) {
+        osaka::hg::HgFile tv_tex_file;
+        if (osaka::hg::parse_hg_stream(tv_tex_bytes, tv_tex_file, 0xFFFFFFFFu, nullptr) &&
+            osaka::hg::parse_hg_stream(tv_tex_anim_bytes, anim_tv_tex_, 0xFFFFFFFFu, nullptr)) {
+            tv_tex_scene_.init_from_file(std::move(tv_tex_file));
+            tv_tex_scene_.update_world_matrices();
+            anim_tv_tex_dur_ = compute_anim_duration(anim_tv_tex_);
+            has_tv_tex_ = true;
+        }
+    }
+
+    has_dial_ = false;
+    const auto dial_bytes = model01.find("MONEYDIAL");
+    if (!dial_bytes.empty()) {
+        osaka::hg::HgFile dial_file;
+        if (osaka::hg::parse_hg_stream(dial_bytes, dial_file, 0xFFFFFFFFu, nullptr)) {
+            dial_scene_.init_from_file(std::move(dial_file));
+            dial_scene_.update_world_matrices();
+            has_dial_ = true;
+        }
+    }
+
     state_ = ShopState::Inactive;
     current_offer_ = nullptr;
     is_ending_offer_ = false;
@@ -76,6 +106,7 @@ bool TsuHanTVController::init(const osaka::assets::BinArchive& model01,
     broadcast_timer_ = 0.0f;
     broadcast_elapsed_ = 0.0f;
     anim_frame_ = 0.0f;
+    preview_spin_rad_ = 0.0f;
     close_timer_ = 0.0f;
     money_accum_ = 0.0f;
     return true;
@@ -83,8 +114,11 @@ bool TsuHanTVController::init(const osaka::assets::BinArchive& model01,
 
 void TsuHanTVController::init_headless() {
     has_scene_ = false;
-    anim_normal_dur_ = 60.0f;
-    anim_ending_dur_ = 60.0f;
+    has_tv_tex_ = false;
+    has_dial_ = false;
+    anim_normal_dur_ = 1920.0f;
+    anim_ending_dur_ = 120.0f;
+    anim_tv_tex_dur_ = 120.0f;
     state_ = ShopState::Inactive;
     current_offer_ = nullptr;
     is_ending_offer_ = false;
@@ -92,8 +126,80 @@ void TsuHanTVController::init_headless() {
     broadcast_timer_ = 0.0f;
     broadcast_elapsed_ = 0.0f;
     anim_frame_ = 0.0f;
+    preview_spin_rad_ = 0.0f;
     close_timer_ = 0.0f;
     money_accum_ = 0.0f;
+}
+
+void TsuHanTVController::upload_gpu(const osaka::gl::Functions& gl) {
+    gpu_.reset_gpu_handles();
+    tv_tex_gpu_.reset_gpu_handles();
+    dial_gpu_.reset_gpu_handles();
+    if (has_scene_) {
+        gpu_.upload(gl, scene_);
+        apply_offer_visuals();
+    }
+    if (has_tv_tex_) {
+        tv_tex_gpu_.upload(gl, tv_tex_scene_);
+    }
+    if (has_dial_) {
+        dial_gpu_.upload(gl, dial_scene_);
+    }
+}
+
+void TsuHanTVController::reset_gpu_handles() {
+    gpu_.reset_gpu_handles();
+    tv_tex_gpu_.reset_gpu_handles();
+    dial_gpu_.reset_gpu_handles();
+}
+
+void TsuHanTVController::destroy_gpu(const osaka::gl::Functions& gl) {
+    gpu_.destroy(gl);
+    tv_tex_gpu_.destroy(gl);
+    dial_gpu_.destroy(gl);
+}
+
+void TsuHanTVController::compute_tv_layout(int viewport_w,
+                                           int viewport_h,
+                                           float& out_tv_x,
+                                           float& out_tv_y,
+                                           float& out_tv_scale) {
+    // Matches cameraIndi ortho(w*100, h*100) and TsuHanTV_StartBroadcast (VA 0x004257A0).
+    // Scaled proportionally from the 640px baseline so the full TV + Chiyo-chichi + MoneyDial
+    // fit cleanly inside both circular Clipper masks (640/800/1200) and rectangular windows.
+    const float w = static_cast<float>(std::max(1, viewport_w));
+    const float h = static_cast<float>(std::max(1, viewport_h));
+    const float s = std::min(w / 640.0f, h / 480.0f);
+    out_tv_scale = (s > 1e-4f) ? s : 1.0f;
+    out_tv_x = 15000.0f * out_tv_scale;
+    out_tv_y = -4000.0f * out_tv_scale;
+}
+
+void TsuHanTVController::apply_offer_visuals() {
+    if (!has_scene_ || !current_offer_) {
+        return;
+    }
+
+    gpu_.clear_texture_overrides();
+
+    // Matches FUN_004264A0: swap itemNamePlate texture ("lambert10" / "tv_item01_kotatsu").
+    if (current_offer_->tv_item_tex != nullptr) {
+        gpu_.set_texture_override("tv_item01_kotatsu", current_offer_->tv_item_tex);
+        gpu_.set_material_texture_override("lambert10", current_offer_->tv_item_tex);
+        scene_.set_node_visible_override("itemNamePlate", true);
+    } else {
+        scene_.set_node_visible_override("itemNamePlate", false);
+    }
+
+    // Matches FUN_00426630: show clothSpriteImage + clothShadow1 for Outfit offers.
+    const bool is_outfit = (current_offer_->category == ItemCategory::Outfit &&
+                            current_offer_->cloth_sprite_tex != nullptr);
+    scene_.set_node_visible_override("clothSpriteImage", is_outfit);
+    scene_.set_node_visible_override("clothShadow1", is_outfit);
+    if (is_outfit) {
+        gpu_.set_texture_override("clothR_swimSchool", current_offer_->cloth_sprite_tex);
+        gpu_.set_material_texture_override("clothSprite", current_offer_->cloth_sprite_tex);
+    }
 }
 
 bool TsuHanTVController::start_broadcast(const ItemDef* offer,
@@ -108,12 +214,14 @@ bool TsuHanTVController::start_broadcast(const ItemDef* offer,
     broadcast_timer_ = 0.0f;
     broadcast_elapsed_ = 0.0f;
     anim_frame_ = 0.0f;
+    preview_spin_rad_ = 0.0f;
     displayed_money_ = static_cast<float>(std::max<int32_t>(0, current_money));
     target_money_ = std::max<int32_t>(0, current_money);
 
     if (audio) {
         audio->play("tvJingle");
     }
+    apply_offer_visuals();
     if (has_scene_) {
         scene_.reset_to_rest_pose();
         scene_.apply_animation(is_ending_offer_ ? anim_ending_ : anim_normal_, 0.0f, true);
@@ -209,15 +317,32 @@ void TsuHanTVController::update(float dt_seconds,
 
     broadcast_elapsed_ += dt_seconds;
     anim_frame_ += dt_seconds * 30.0f;
+    preview_spin_rad_ += dt_seconds * 1.2f;
+
     const float dur = is_ending_offer_ ? anim_ending_dur_ : anim_normal_dur_;
-    if (dur > 0.0f && anim_frame_ >= dur) {
+    if (state_ == ShopState::Broadcasting && !is_ending_offer_ && dur > 0.0f &&
+        anim_frame_ >= dur) {
+        // Matches TsuHanTV_Update (VA 0x00425AD0): normal broadcast closes naturally when finished.
+        state_ = ShopState::Closing;
+        close_timer_ = 0.5f;
+        anim_frame_ = dur;
+    } else if (dur > 0.0f && anim_frame_ >= dur) {
         anim_frame_ = std::fmod(anim_frame_, dur);
     }
 
     if (has_scene_) {
         scene_.reset_to_rest_pose();
-        scene_.apply_animation(is_ending_offer_ ? anim_ending_ : anim_normal_, anim_frame_, true);
+        scene_.apply_animation(is_ending_offer_ ? anim_ending_ : anim_normal_, anim_frame_,
+                               is_ending_offer_);
         scene_.update_world_matrices();
+    }
+    if (has_tv_tex_) {
+        const float tv_tex_frame = (anim_tv_tex_dur_ > 0.0f)
+                                       ? std::fmod(broadcast_elapsed_ * 30.0f, anim_tv_tex_dur_)
+                                       : 0.0f;
+        tv_tex_scene_.reset_to_rest_pose();
+        tv_tex_scene_.apply_animation(anim_tv_tex_, tv_tex_frame, true);
+        tv_tex_scene_.update_world_matrices();
     }
 
     if (state_ == ShopState::Broadcasting) {
@@ -230,7 +355,7 @@ void TsuHanTVController::update(float dt_seconds,
         if (std::fabs(diff) <= step || std::fabs(diff) < 1.0f) {
             displayed_money_ = target_f;
             state_ = ShopState::Closing;
-            close_timer_ = 0.6f;
+            close_timer_ = 1.2f;
         } else {
             displayed_money_ += (diff > 0.0f ? step : -step);
         }
@@ -243,6 +368,122 @@ void TsuHanTVController::update(float dt_seconds,
             broadcast_timer_ = 0.0f;
             broadcast_elapsed_ = 0.0f;
             close_timer_ = 0.0f;
+        }
+    }
+}
+
+bool TsuHanTVController::hit_test_buy_button(float screen_x,
+                                             float screen_y,
+                                             int viewport_w,
+                                             int viewport_h) const {
+    if (state_ != ShopState::Broadcasting || !current_offer_) {
+        return false;
+    }
+    const float w = static_cast<float>(std::max(1, viewport_w));
+    const float h = static_cast<float>(std::max(1, viewport_h));
+    float tv_x = 0.0f;
+    float tv_y = 0.0f;
+    float tv_scale = 1.0f;
+    compute_tv_layout(viewport_w, viewport_h, tv_x, tv_y, tv_scale);
+
+    // Matches FUN_004267E0 / FUN_00426820 / TsuHanTV_HitTestBuyButton (VA 0x00426860):
+    // local_x = ((screen_x - w/2)*100 - tv_x) / tv_scale
+    // local_y = ((h/2 - screen_y)*100 - tv_y) / tv_scale
+    // Hit when -32000 <= local_x < 0 and 0 <= local_y < +24000.
+    const float local_x = ((screen_x - w * 0.5f) * 100.0f - tv_x) / tv_scale;
+    const float local_y = ((h * 0.5f - screen_y) * 100.0f - tv_y) / tv_scale;
+    return local_x >= -32000.0f && local_x < 0.0f && local_y >= 0.0f && local_y < 24000.0f;
+}
+
+void TsuHanTVController::draw(const osaka::gl::Functions& gl,
+                              osaka::render::HgRenderer& renderer,
+                              const RoomPropsManager* props,
+                              int viewport_w,
+                              int viewport_h) {
+    if (!is_active() || !has_scene_ || gpu_.geometries().empty()) {
+        return;
+    }
+
+    const float w = static_cast<float>(std::max(1, viewport_w));
+    const float h = static_cast<float>(std::max(1, viewport_h));
+    float tv_x = 0.0f;
+    float tv_y = 0.0f;
+    float tv_scale = 1.0f;
+    compute_tv_layout(viewport_w, viewport_h, tv_x, tv_y, tv_scale);
+
+    const auto ui_vp = osaka::render::mat4_ortho_ui_gl(w * 100.0f, h * 100.0f);
+
+    osaka::render::LightParams ui_light;
+    ui_light.mode = osaka::render::LightMode::Directional;
+    ui_light.direction = {0.35f, 0.5f, 0.8f};
+    ui_light.ambient = {0.55f, 0.55f, 0.55f};
+    ui_light.diffuse = {0.65f, 0.65f, 0.65f};
+
+    const float tv_t[3] = {tv_x, tv_y, 0.0f};
+    const float tv_r[3] = {0.0f, 0.0f, 0.0f};
+    const float tv_s[3] = {tv_scale, tv_scale, tv_scale};
+    const auto tv_root_mat = osaka::render::mat4_hg_trs(tv_t, tv_r, tv_s);
+
+    // Clear depth so the 3D TV overlay always renders cleanly on top of the 3D room.
+    glClear(GL_DEPTH_BUFFER_BIT);
+
+    // 1. Animated TV backdrop planes (TVANIMATETEXTURE.hgm: shopping_table/arrows/bubble).
+    if (has_tv_tex_ && !tv_tex_gpu_.geometries().empty()) {
+        const float bg_t[3] = {tv_x, tv_y, -2000.0f};
+        const auto bg_mat = osaka::render::mat4_hg_trs(bg_t, tv_r, tv_s);
+        tv_tex_scene_.update_world_matrices(bg_mat);
+        renderer.draw_scene(gl, tv_tex_scene_, tv_tex_gpu_, ui_vp, ui_light, false, nullptr, true);
+    }
+
+    // 2. Main TSU_HANTV model (Chiyo-chichi presenter, TV frame, MoneyBox, itemNamePlate, clothSprite).
+    scene_.update_world_matrices(tv_root_mat);
+    renderer.draw_scene(gl, scene_, gpu_, ui_vp, ui_light, false, nullptr, true);
+
+    // 3. Rotating 3D RoomItem model showcase (FUN_00426090: offset (-11300, +14000, +10000), scale 7000/r).
+    if (props != nullptr && current_offer_ != nullptr &&
+        current_offer_->category == ItemCategory::RoomItem) {
+        const PropAsset* prop = props->find_prop(current_offer_->id);
+        if (prop != nullptr && !prop->gpu.geometries().empty()) {
+            const float fit_scale = (7000.0f / std::max(10.0f, prop->bound_radius)) * tv_scale;
+            const auto center_shift = osaka::render::mat4_translate(
+                -prop->bound_center.x, -prop->bound_center.y, -prop->bound_center.z);
+            const auto rot_y = osaka::render::mat4_rot_y_lh(preview_spin_rad_);
+            const auto rot_x = osaka::render::mat4_rot_x_lh(kPreviewTiltX);
+            const auto scale_m = osaka::render::mat4_scale(fit_scale, fit_scale, fit_scale);
+            const auto place_m = osaka::render::mat4_translate(
+                tv_x - 11300.0f * tv_scale, tv_y + 14000.0f * tv_scale, 10000.0f);
+            const auto preview_mat = osaka::render::mat4_mul(
+                osaka::render::mat4_mul(osaka::render::mat4_mul(center_shift, scale_m),
+                                        osaka::render::mat4_mul(rot_y, rot_x)),
+                place_m);
+
+            // Render a non-destructive copy of the rest-pose scene at preview_mat.
+            osaka::render::HgSceneState preview_scene = prop->scene;
+            preview_scene.reset_to_rest_pose();
+            preview_scene.update_world_matrices(preview_mat);
+            renderer.draw_scene(
+                gl, preview_scene, prop->gpu, ui_vp, ui_light, false, nullptr, true);
+        }
+    }
+
+    // 4. 8-digit rotating MoneyDial drums (FUN_00425F10: start (-14500, -4000), step -1500 per digit).
+    if (has_dial_ && !dial_gpu_.geometries().empty()) {
+        float val = std::max(0.0f, displayed_money_);
+        for (int d = 0; d < 8; ++d) {
+            const float digit_val = std::fmod(val, 10.0f);
+            val = std::floor(val * 0.1f);
+
+            const float dt[3] = {
+                tv_x - (14500.0f + static_cast<float>(d) * 1500.0f) * tv_scale,
+                tv_y - 4000.0f * tv_scale,
+                2500.0f,
+            };
+            const float dr[3] = {digit_val * kDialStepRad, 0.0f, 0.0f};
+            const auto dial_mat = osaka::render::mat4_hg_trs(dt, dr, tv_s);
+
+            dial_scene_.reset_to_rest_pose();
+            dial_scene_.update_world_matrices(dial_mat);
+            renderer.draw_scene(gl, dial_scene_, dial_gpu_, ui_vp, ui_light, false, nullptr, true);
         }
     }
 }
@@ -263,28 +504,19 @@ std::string TsuHanTVController::build_hud_text(const InventoryState& inventory) 
     if (state_ == ShopState::RollingMoney || state_ == ShopState::Closing) {
         std::snprintf(buf,
                       sizeof(buf),
-                      "=== TSU_HANTV ===\n"
-                      "PURCHASED: %s\n"
-                      "YEN: %d\n"
-                      "COLLECTION: %zu/%zu",
+                      "TSU_HANTV  PURCHASED: %s  YEN: %d  (%zu/%zu)",
                       current_offer_->display_name,
                       displayed_money(),
                       inventory.unlocked_count(),
                       inventory.total_items());
     } else {
-        const bool can_afford = inventory.money() >= current_offer_->price;
         std::snprintf(buf,
                       sizeof(buf),
-                      "=== TSU_HANTV [%s] ===\n"
-                      "OFFER: %s\n"
-                      "PRICE: %d YEN   YOUR YEN: %d\n"
-                      "%s\n"
-                      "[ENTER/SPACE] BUY   [BACKSPACE] CLOSE",
+                      "TSU_HANTV [%s] %s  PRICE:%d  YEN:%d  (CLICK TV TO BUY)",
                       category_label(current_offer_->category),
                       current_offer_->display_name,
                       current_offer_->price,
-                      inventory.money(),
-                      can_afford ? "STATUS: READY TO BUY" : "STATUS: NOT ENOUGH YEN");
+                      inventory.money());
     }
     return buf;
 }
