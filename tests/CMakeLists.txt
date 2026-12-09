@@ -37,6 +37,21 @@ add_test(
     COMMAND $<TARGET_FILE:test_hg_loader>
 )
 
+add_executable(test_render
+    test_render.cpp
+)
+
+target_link_libraries(test_render
+    PRIVATE
+        osaka_render
+        osaka_warnings
+)
+
+add_test(
+    NAME render_unit
+    COMMAND $<TARGET_FILE:test_render>
+)
+
 set(OSAKA_ORIG_DATA_DIR "${CMAKE_SOURCE_DIR}/Osaka Simulator FINAL")
 if(EXISTS "${OSAKA_ORIG_DATA_DIR}/model/model00.bin")
     add_test(
@@ -47,6 +62,11 @@ if(EXISTS "${OSAKA_ORIG_DATA_DIR}/model/model00.bin")
     add_test(
         NAME hg_loader_validate_all_229
         COMMAND $<TARGET_FILE:test_hg_loader> --data-dir "${OSAKA_ORIG_DATA_DIR}"
+    )
+
+    add_test(
+        NAME render_validate_tga_and_skinning
+        COMMAND $<TARGET_FILE:test_render> --data-dir "${OSAKA_ORIG_DATA_DIR}"
     )
 
     if(TARGET bin_extractor)
