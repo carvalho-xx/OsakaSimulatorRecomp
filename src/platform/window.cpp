@@ -44,6 +44,76 @@ bool PlatformWindow::create(const AppConfig& cfg,
         sdl_video_owned_ = true;
     }
 
+    title_ = (title != nullptr) ? title : "Osaka Simulator";
+    saved_window_mode_ = cfg.is_fullscreen()
+                             ? static_cast<int32_t>(WindowMode::Window)
+                             : cfg.window_mode;
+    has_saved_pos_ = false;
+    has_cached_mask_ = false;
+    cached_clipper_mask_ = ClipperMask{};
+
+    if (!create_internal(cfg, clipper_mask, false, error_out)) {
+        destroy();
+        return false;
+    }
+    return true;
+}
+
+bool PlatformWindow::reconfigure(const AppConfig& new_cfg,
+                                 const ClipperMask* clipper_mask,
+                                 std::string* error_out) {
+    if (window_ == nullptr) {
+        return create(new_cfg, title_.c_str(), clipper_mask, error_out);
+    }
+
+    if (!fullscreen_) {
+        int cur_x = 0;
+        int cur_y = 0;
+        SDL_GetWindowPosition(window_, &cur_x, &cur_y);
+        saved_pos_x_ = cur_x;
+        saved_pos_y_ = cur_y;
+        has_saved_pos_ = true;
+    }
+
+    if (!new_cfg.is_fullscreen()) {
+        saved_window_mode_ = new_cfg.window_mode;
+    }
+
+    const ClipperMask* effective_mask = clipper_mask;
+    if (effective_mask == nullptr && new_cfg.is_clipper_mode() && has_cached_mask_ &&
+        cached_clipper_mask_.width == static_cast<uint32_t>(new_cfg.window_width()) &&
+        cached_clipper_mask_.height == static_cast<uint32_t>(new_cfg.window_height())) {
+        effective_mask = &cached_clipper_mask_;
+    }
+
+    const bool want_shaped =
+        new_cfg.is_clipper_mode() && !new_cfg.is_fullscreen() &&
+        effective_mask != nullptr && !effective_mask->alpha.empty();
+
+    // Fast path: non-shaped -> non-shaped without changing fullscreen state.
+    if (!clipper_active_ && !want_shaped && (fullscreen_ == new_cfg.is_fullscreen())) {
+        current_cfg_ = new_cfg;
+        fix_mode_ = new_cfg.is_position_fixed();
+        if (!fullscreen_) {
+            SDL_SetWindowSize(window_, new_cfg.window_width(), new_cfg.window_height());
+        }
+        SDL_SetWindowAlwaysOnTop(window_, new_cfg.is_topmost() ? SDL_TRUE : SDL_FALSE);
+        install_hit_test();
+        return true;
+    }
+
+    // Shaped windows on X11/Windows have fixed-size XShape/HRGN masks and borderless
+    // geometry, so resizing a Clipper window or toggling between shaped and fullscreen
+    // cleanly recreates the SDL window and OpenGL context.
+    return create_internal(new_cfg, effective_mask, true, error_out);
+}
+
+bool PlatformWindow::create_internal(const AppConfig& cfg,
+                                     const ClipperMask* clipper_mask,
+                                     bool use_saved_pos,
+                                     std::string* error_out) {
+    destroy_window_only();
+
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
@@ -57,8 +127,8 @@ bool PlatformWindow::create(const AppConfig& cfg,
 
     const int32_t width = cfg.window_width();
     const int32_t height = cfg.window_height();
-    int32_t pos_x = cfg.init_x;
-    int32_t pos_y = cfg.init_y;
+    int32_t pos_x = (use_saved_pos && has_saved_pos_) ? saved_pos_x_ : cfg.init_x;
+    int32_t pos_y = (use_saved_pos && has_saved_pos_) ? saved_pos_y_ : cfg.init_y;
     clamp_initial_window_pos(pos_x,
                              pos_y,
                              width,
@@ -67,9 +137,15 @@ bool PlatformWindow::create(const AppConfig& cfg,
                              display_bounds.h,
                              cfg.is_fullscreen());
 
+    current_cfg_ = cfg;
     fullscreen_ = cfg.is_fullscreen();
     fix_mode_ = cfg.is_position_fixed();
     clipper_active_ = false;
+
+    if (clipper_mask != nullptr && !clipper_mask->alpha.empty()) {
+        cached_clipper_mask_ = *clipper_mask;
+        has_cached_mask_ = true;
+    }
 
     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN;
     if (cfg.is_topmost()) {
@@ -80,9 +156,10 @@ bool PlatformWindow::create(const AppConfig& cfg,
     }
 
     // Attempt shaped window for Window&Clip mode (VA 0x00427920), with graceful fallback.
-    if (cfg.is_clipper_mode() && clipper_mask != nullptr && !clipper_mask->alpha.empty()) {
+    if (cfg.is_clipper_mode() && !cfg.is_fullscreen() &&
+        clipper_mask != nullptr && !clipper_mask->alpha.empty()) {
         const Uint32 shaped_flags = flags | SDL_WINDOW_BORDERLESS;
-        SDL_Window* shaped = SDL_CreateShapedWindow(title,
+        SDL_Window* shaped = SDL_CreateShapedWindow(title_.c_str(),
                                                     static_cast<unsigned int>(std::max(0, pos_x)),
                                                     static_cast<unsigned int>(std::max(0, pos_y)),
                                                     static_cast<unsigned int>(width),
@@ -108,12 +185,11 @@ bool PlatformWindow::create(const AppConfig& cfg,
         }
         const int create_x = cfg.is_fullscreen() ? SDL_WINDOWPOS_UNDEFINED : pos_x;
         const int create_y = cfg.is_fullscreen() ? SDL_WINDOWPOS_UNDEFINED : pos_y;
-        window_ = SDL_CreateWindow(title, create_x, create_y, width, height, flags);
+        window_ = SDL_CreateWindow(title_.c_str(), create_x, create_y, width, height, flags);
         if (window_ == nullptr) {
             if (error_out) {
                 *error_out = std::string("SDL_CreateWindow failed: ") + SDL_GetError();
             }
-            destroy();
             return false;
         }
     }
@@ -123,11 +199,58 @@ bool PlatformWindow::create(const AppConfig& cfg,
         if (error_out) {
             *error_out = std::string("SDL_GL_CreateContext failed: ") + SDL_GetError();
         }
-        destroy();
+        destroy_window_only();
         return false;
     }
+    ++gl_context_gen_;
     SDL_GL_SetSwapInterval(1);
+    install_hit_test();
     return true;
+}
+
+void PlatformWindow::destroy_window_only() {
+    if (gl_ctx_ != nullptr) {
+        SDL_GL_DeleteContext(gl_ctx_);
+        gl_ctx_ = nullptr;
+    }
+    if (window_ != nullptr) {
+        SDL_SetWindowHitTest(window_, nullptr, nullptr);
+        SDL_DestroyWindow(window_);
+        window_ = nullptr;
+    }
+    clipper_active_ = false;
+    fullscreen_ = false;
+}
+
+void PlatformWindow::install_hit_test() {
+    if (window_ == nullptr) {
+        return;
+    }
+    if (!fullscreen_ && !fix_mode_ && drag_mode_ != WindowDragMode::None) {
+        SDL_SetWindowHitTest(window_, &PlatformWindow::sdl_hit_test_callback, this);
+    } else {
+        SDL_SetWindowHitTest(window_, nullptr, nullptr);
+    }
+}
+
+SDL_HitTestResult SDLCALL PlatformWindow::sdl_hit_test_callback(SDL_Window* win,
+                                                                const SDL_Point* area,
+                                                                void* data) {
+    const auto* self = static_cast<const PlatformWindow*>(data);
+    if (self == nullptr || area == nullptr || self->fullscreen_ || self->fix_mode_) {
+        return SDL_HITTEST_NORMAL;
+    }
+    if (self->drag_mode_ == WindowDragMode::None) {
+        return SDL_HITTEST_NORMAL;
+    }
+    if (self->drag_mode_ == WindowDragMode::ClipperBorder && self->clipper_active_) {
+        int w = 0;
+        int h = 0;
+        SDL_GetWindowSize(win, &w, &h);
+        return clipper_is_drag_border(area->x, area->y, w, h) ? SDL_HITTEST_DRAGGABLE
+                                                              : SDL_HITTEST_NORMAL;
+    }
+    return SDL_HITTEST_DRAGGABLE;
 }
 
 bool PlatformWindow::apply_clipper_shape(const ClipperMask& mask) {
@@ -169,20 +292,14 @@ bool PlatformWindow::apply_clipper_shape(const ClipperMask& mask) {
 }
 
 void PlatformWindow::destroy() {
-    if (gl_ctx_ != nullptr) {
-        SDL_GL_DeleteContext(gl_ctx_);
-        gl_ctx_ = nullptr;
-    }
-    if (window_ != nullptr) {
-        SDL_DestroyWindow(window_);
-        window_ = nullptr;
-    }
+    destroy_window_only();
     if (sdl_video_owned_) {
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
         sdl_video_owned_ = false;
     }
-    clipper_active_ = false;
-    fullscreen_ = false;
+    has_saved_pos_ = false;
+    has_cached_mask_ = false;
+    cached_clipper_mask_ = ClipperMask{};
 }
 
 void PlatformWindow::poll_events(InputState& input) {
@@ -237,15 +354,49 @@ void PlatformWindow::move_by(int dx, int dy) {
     SDL_SetWindowPosition(window_, x + dx, y + dy);
 }
 
-bool PlatformWindow::set_fullscreen(bool fullscreen) {
+bool PlatformWindow::set_fullscreen(bool fullscreen, std::string* error_out) {
     if (window_ == nullptr) {
         return false;
     }
+    if (fullscreen == fullscreen_) {
+        return true;
+    }
+
+    const bool restore_clipper =
+        (!fullscreen && saved_window_mode_ == static_cast<int32_t>(WindowMode::WindowClip));
+
+    // On X11/Cinnamon, toggling fullscreen directly on an SDL_CreateShapedWindow fails or
+    // snaps back to the corner. Recreate as a standard fullscreen window and restore the
+    // shaped Clipper window when leaving fullscreen.
+    if (clipper_active_ || restore_clipper) {
+        AppConfig next_cfg = current_cfg_;
+        next_cfg.window_mode =
+            fullscreen ? static_cast<int32_t>(WindowMode::Fullscreen) : saved_window_mode_;
+        const ClipperMask* mask_ptr =
+            (restore_clipper && has_cached_mask_) ? &cached_clipper_mask_ : nullptr;
+        return reconfigure(next_cfg, mask_ptr, error_out);
+    }
+
+    if (fullscreen) {
+        int cur_x = 0;
+        int cur_y = 0;
+        SDL_GetWindowPosition(window_, &cur_x, &cur_y);
+        saved_pos_x_ = cur_x;
+        saved_pos_y_ = cur_y;
+        has_saved_pos_ = true;
+    }
+
     const Uint32 flag = fullscreen ? static_cast<Uint32>(SDL_WINDOW_FULLSCREEN_DESKTOP) : 0u;
     if (SDL_SetWindowFullscreen(window_, flag) != 0) {
+        if (error_out) {
+            *error_out = std::string("SDL_SetWindowFullscreen failed: ") + SDL_GetError();
+        }
         return false;
     }
     fullscreen_ = fullscreen;
+    current_cfg_.window_mode =
+        fullscreen ? static_cast<int32_t>(WindowMode::Fullscreen) : saved_window_mode_;
+    install_hit_test();
     return true;
 }
 
@@ -253,8 +404,14 @@ bool PlatformWindow::set_topmost(bool topmost) {
     if (window_ == nullptr) {
         return false;
     }
+    current_cfg_.topmost_mode = topmost ? 1 : 0;
     SDL_SetWindowAlwaysOnTop(window_, topmost ? SDL_TRUE : SDL_FALSE);
     return true;
+}
+
+void PlatformWindow::set_drag_mode(WindowDragMode mode) {
+    drag_mode_ = mode;
+    install_hit_test();
 }
 
 void PlatformWindow::set_window_size(int width, int height) {
@@ -264,8 +421,11 @@ void PlatformWindow::set_window_size(int width, int height) {
 }
 
 void PlatformWindow::set_title(const char* title) {
-    if (window_ != nullptr && title != nullptr) {
-        SDL_SetWindowTitle(window_, title);
+    if (title != nullptr) {
+        title_ = title;
+        if (window_ != nullptr) {
+            SDL_SetWindowTitle(window_, title_.c_str());
+        }
     }
 }
 

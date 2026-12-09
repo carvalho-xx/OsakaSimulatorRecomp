@@ -117,27 +117,37 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // 3. Load Clipper BMP mask if Window&Clip mode is requested.
-    osaka::platform::ClipperMask clipper_mask;
-    const osaka::platform::ClipperMask* mask_ptr = nullptr;
-    if (cfg.is_clipper_mode()) {
-        if (const auto* clip_desc = osaka::assets::find_archive("clipper00")) {
-            osaka::assets::BinArchive clip_arch;
-            if (clip_arch.load(data_dir, *clip_desc, &err) &&
-                osaka::platform::load_clipper_mask(clip_arch,
-                                                   static_cast<uint32_t>(cfg.window_width()),
-                                                   static_cast<uint32_t>(cfg.window_height()),
-                                                   clipper_mask,
-                                                   &err)) {
-                mask_ptr = &clipper_mask;
-            } else {
-                std::fprintf(stderr, "[warn] Clipper mask unavailable (%s); using standard window\n",
-                             err.c_str());
-            }
+    // 3. Open clipper00.bin (read-only) so preset changes in Window&Clip mode can swap masks.
+    osaka::assets::BinArchive clip_arch;
+    bool has_clip_arch = false;
+    if (const auto* clip_desc = osaka::assets::find_archive("clipper00")) {
+        if (clip_arch.load(data_dir, *clip_desc, &err)) {
+            has_clip_arch = true;
         }
     }
 
-    // 4. Create SDL2 + OpenGL 3.3 Core window via PlatformWindow.
+    osaka::platform::ClipperMask clipper_mask;
+    auto load_mask_for_cfg = [&](const osaka::platform::AppConfig& c)
+        -> const osaka::platform::ClipperMask* {
+        if (!c.is_clipper_mode() || !has_clip_arch) {
+            return nullptr;
+        }
+        std::string merr;
+        if (osaka::platform::load_clipper_mask(clip_arch,
+                                               static_cast<uint32_t>(c.window_width()),
+                                               static_cast<uint32_t>(c.window_height()),
+                                               clipper_mask,
+                                               &merr)) {
+            return &clipper_mask;
+        }
+        std::fprintf(stderr, "[warn] Clipper mask unavailable (%s); using standard window\n",
+                     merr.c_str());
+        return nullptr;
+    };
+
+    const osaka::platform::ClipperMask* mask_ptr = load_mask_for_cfg(cfg);
+
+    // 4. Create SDL2 + OpenGL 3.3 Core window via PlatformWindow (native WM drag via hit-test).
     osaka::platform::PlatformWindow window;
     if (!window.create(cfg, kAppTitle, mask_ptr, &err)) {
         std::fprintf(stderr, "[error] %s\n", err.c_str());
@@ -149,6 +159,7 @@ int main(int argc, char* argv[]) {
         std::fprintf(stderr, "[error] Failed to load OpenGL 3.3 Core functions.\n");
         return 1;
     }
+    uint64_t gl_gen = window.gl_context_generation();
 
     const auto* vendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
     const auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
@@ -170,6 +181,24 @@ int main(int argc, char* argv[]) {
     osaka::platform::InputState input;
     osaka::platform::MonotonicClock clock;
 
+    auto apply_preset = [&](int32_t preset) {
+        cfg.window_config = preset;
+        std::string rerr;
+        if (!window.reconfigure(cfg, load_mask_for_cfg(cfg), &rerr)) {
+            std::fprintf(stderr, "[warn] Window reconfigure failed: %s\n", rerr.c_str());
+            return;
+        }
+        if (window.gl_context_generation() != gl_gen) {
+            osaka::gl::load(gl_funcs);
+            gl_gen = window.gl_context_generation();
+        }
+        std::printf("[osaka-sim] Preset %d -> %dx%d (Clipper=%s)\n",
+                    preset,
+                    cfg.window_width(),
+                    cfg.window_height(),
+                    window.clipper_active() ? "active" : "off");
+    };
+
     bool running = true;
     while (running) {
         window.poll_events(input);
@@ -180,21 +209,26 @@ int main(int argc, char* argv[]) {
             running = false;
         }
         if (input.key_pressed(SDL_SCANCODE_F11)) {
-            window.set_fullscreen(!window.is_fullscreen());
+            std::string ferr;
+            if (!window.set_fullscreen(!window.is_fullscreen(), &ferr)) {
+                std::fprintf(stderr, "[warn] Fullscreen toggle failed: %s\n", ferr.c_str());
+            } else {
+                if (window.gl_context_generation() != gl_gen) {
+                    osaka::gl::load(gl_funcs);
+                    gl_gen = window.gl_context_generation();
+                }
+                std::printf("[osaka-sim] Fullscreen=%s (Clipper=%s)\n",
+                            window.is_fullscreen() ? "ON" : "OFF",
+                            window.clipper_active() ? "active" : "off");
+            }
         }
         if (!window.is_fullscreen()) {
             if (input.key_pressed(SDL_SCANCODE_1)) {
-                cfg.window_config = 0;
-                window.set_window_size(cfg.window_width(), cfg.window_height());
+                apply_preset(0);
             } else if (input.key_pressed(SDL_SCANCODE_2)) {
-                cfg.window_config = 1;
-                window.set_window_size(cfg.window_width(), cfg.window_height());
+                apply_preset(1);
             } else if (input.key_pressed(SDL_SCANCODE_3)) {
-                cfg.window_config = 2;
-                window.set_window_size(cfg.window_width(), cfg.window_height());
-            }
-            if (input.mouse_down(osaka::platform::MouseButton::Left) && !cfg.is_position_fixed()) {
-                window.move_by(input.mouse_dx(), input.mouse_dy());
+                apply_preset(2);
             }
         }
 

@@ -2,7 +2,8 @@
 
 // Portable SDL2 + OpenGL 3.3 Core window wrapper replacing MFC App_MainWnd (VA 0x00427260).
 // Supports Window&Clip (SDL_CreateShapedWindow + graceful fallback), Window, Fullscreen,
-// TopmostMode, FixMode, InitX/InitY bounds clamping (VA 0x00427430), and window dragging.
+// TopmostMode, FixMode, InitX/InitY bounds clamping (VA 0x00427430), and native WM dragging
+// via SDL_SetWindowHitTest.
 
 #include "platform/clipper.h"
 #include "platform/config.h"
@@ -24,6 +25,12 @@ void clamp_initial_window_pos(int32_t& x,
                               int32_t screen_h,
                               bool fullscreen);
 
+enum class WindowDragMode : uint8_t {
+    None = 0,          // Disable client-area dragging
+    FullWindow = 1,    // Entire client area draggable (unless FixMode or Fullscreen)
+    ClipperBorder = 2, // Only outer ring outside inner circle draggable (VA 0x00459BF0)
+};
+
 class PlatformWindow {
 public:
     PlatformWindow() = default;
@@ -40,6 +47,13 @@ public:
                 const ClipperMask* clipper_mask = nullptr,
                 std::string* error_out = nullptr);
 
+    // Updates window preset/mode/clipper mask at runtime.
+    // Cleanly recreates the SDL window/GL context when resizing or toggling shaped Clipper
+    // windows on X11/Windows so the shape mask and fullscreen transitions stay valid.
+    bool reconfigure(const AppConfig& new_cfg,
+                     const ClipperMask* clipper_mask = nullptr,
+                     std::string* error_out = nullptr);
+
     void destroy();
 
     // Pumps all pending SDL events into InputState.
@@ -52,27 +66,53 @@ public:
     void set_position(int x, int y);
     void move_by(int dx, int dy);
 
-    bool set_fullscreen(bool fullscreen);
+    // Toggles fullscreen. When transitioning to/from a shaped Clipper window, cleanly
+    // removes the shape for fullscreen and restores the cached Clipper mask on exit.
+    bool set_fullscreen(bool fullscreen, std::string* error_out = nullptr);
     bool set_topmost(bool topmost);
+    void set_drag_mode(WindowDragMode mode);
     void set_window_size(int width, int height);
     void set_title(const char* title);
 
     SDL_Window* sdl_window() const { return window_; }
     SDL_GLContext gl_context() const { return gl_ctx_; }
+    uint64_t gl_context_generation() const { return gl_context_gen_; }
     bool is_open() const { return window_ != nullptr; }
     bool clipper_active() const { return clipper_active_; }
     bool is_fullscreen() const { return fullscreen_; }
     bool is_position_fixed() const { return fix_mode_; }
+    WindowDragMode drag_mode() const { return drag_mode_; }
 
 private:
+    bool create_internal(const AppConfig& cfg,
+                         const ClipperMask* clipper_mask,
+                         bool use_saved_pos,
+                         std::string* error_out);
+    void destroy_window_only();
     bool apply_clipper_shape(const ClipperMask& mask);
+    void install_hit_test();
+
+    static SDL_HitTestResult SDLCALL sdl_hit_test_callback(SDL_Window* win,
+                                                           const SDL_Point* area,
+                                                           void* data);
 
     SDL_Window* window_ = nullptr;
     SDL_GLContext gl_ctx_ = nullptr;
+    uint64_t gl_context_gen_ = 0;
     bool sdl_video_owned_ = false;
     bool clipper_active_ = false;
     bool fullscreen_ = false;
     bool fix_mode_ = false;
+    WindowDragMode drag_mode_ = WindowDragMode::FullWindow;
+
+    std::string title_;
+    AppConfig current_cfg_{};
+    int32_t saved_window_mode_ = 1; // Pre-fullscreen mode to restore on set_fullscreen(false)
+    int32_t saved_pos_x_ = 0;
+    int32_t saved_pos_y_ = 0;
+    bool has_saved_pos_ = false;
+    ClipperMask cached_clipper_mask_{};
+    bool has_cached_mask_ = false;
 };
 
 } // namespace osaka::platform
