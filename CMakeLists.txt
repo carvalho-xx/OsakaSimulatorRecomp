@@ -24,6 +24,21 @@ else()
     target_compile_options(osaka_warnings INTERFACE -Wall -Wextra -Wpedantic)
 endif()
 
+add_library(osaka_assets STATIC
+    src/assets/bin_manifest.cpp
+    src/assets/bin_archive.cpp
+)
+
+target_include_directories(osaka_assets
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_link_libraries(osaka_assets
+    PRIVATE
+        osaka_warnings
+)
+
 add_executable(osaka-sim
     src/main.cpp
     src/render/gl_loader.cpp
@@ -46,6 +61,7 @@ endif()
 
 target_link_libraries(osaka-sim
     PRIVATE
+        osaka_assets
         OpenGL::GL
         osaka_warnings
 )
