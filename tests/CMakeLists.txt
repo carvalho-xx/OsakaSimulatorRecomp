@@ -52,6 +52,21 @@ add_test(
     COMMAND $<TARGET_FILE:test_render>
 )
 
+add_executable(test_platform
+    test_platform.cpp
+)
+
+target_link_libraries(test_platform
+    PRIVATE
+        osaka_platform
+        osaka_warnings
+)
+
+add_test(
+    NAME platform_unit
+    COMMAND $<TARGET_FILE:test_platform>
+)
+
 set(OSAKA_ORIG_DATA_DIR "${CMAKE_SOURCE_DIR}/Osaka Simulator FINAL")
 if(EXISTS "${OSAKA_ORIG_DATA_DIR}/model/model00.bin")
     add_test(
@@ -67,6 +82,13 @@ if(EXISTS "${OSAKA_ORIG_DATA_DIR}/model/model00.bin")
     add_test(
         NAME render_validate_tga_and_skinning
         COMMAND $<TARGET_FILE:test_render> --data-dir "${OSAKA_ORIG_DATA_DIR}"
+    )
+
+    add_test(
+        NAME platform_validate_cfg_dat_clipper
+        COMMAND $<TARGET_FILE:test_platform>
+            --data-dir "${OSAKA_ORIG_DATA_DIR}"
+            --tmp-dir "${CMAKE_BINARY_DIR}/test_platform_tmp"
     )
 
     if(TARGET bin_extractor)
