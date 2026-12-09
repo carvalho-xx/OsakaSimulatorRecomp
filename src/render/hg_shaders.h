@@ -38,6 +38,7 @@ struct HgShaderProgram {
 
     bool create(const osaka::gl::Functions& gl, std::string* error_out = nullptr);
     void destroy(const osaka::gl::Functions& gl);
+    void reset_handles() { program = 0; }
 };
 
 } // namespace osaka::render

@@ -43,6 +43,7 @@ public:
     // Uploads font atlas texture + compiles minimal orthographic GLSL 330 shader for GPU drawing.
     bool init_gpu(const osaka::gl::Functions& gl, std::string* error_out = nullptr);
     void destroy_gpu(const osaka::gl::Functions& gl);
+    void reset_gpu_handles();
 
     // Builds 6-vertex triangle list quads (top-left pixel coordinates) for UTF-8/ASCII/Shift-JIS
     // printable characters mapped onto the 16x16 grid of fontTable.TGA.

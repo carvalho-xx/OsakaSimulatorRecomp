@@ -365,6 +365,9 @@ Vec3 HgSceneState::node_world_position(std::string_view name) const {
 
 bool TextureCache::init(const osaka::gl::Functions& gl,
                         const std::vector<osaka::assets::BinArchive>* texture_archives) {
+    // Always discard any cached texture IDs before re-initializing (e.g. after GL context recreate).
+    cache_.clear();
+    white_tex_ = GpuTexture{};
     archives_ = texture_archives;
     const uint8_t white_px[4] = {255, 255, 255, 255};
     white_tex_.id = upload_rgba_texture(gl, 1, 1, white_px);
@@ -372,6 +375,11 @@ bool TextureCache::init(const osaka::gl::Functions& gl,
     white_tex_.height = 1;
     white_tex_.has_alpha = false;
     return white_tex_.id != 0;
+}
+
+void TextureCache::reset_handles() {
+    cache_.clear();
+    white_tex_ = GpuTexture{};
 }
 
 void TextureCache::destroy() {
@@ -532,6 +540,10 @@ void HgGpuModel::destroy(const osaka::gl::Functions& gl) {
     geometries_.clear();
 }
 
+void HgGpuModel::reset_gpu_handles() {
+    geometries_.clear();
+}
+
 void HgGpuModel::set_texture_override(std::string_view logical_tex_name,
                                       std::string_view tga_filename) {
     tex_overrides_[std::string(logical_tex_name)] = std::string(tga_filename);
@@ -574,6 +586,11 @@ bool HgRenderer::init(const osaka::gl::Functions& gl,
 void HgRenderer::destroy(const osaka::gl::Functions& gl) {
     textures_.destroy();
     shader_.destroy(gl);
+}
+
+void HgRenderer::reset_gpu_handles() {
+    textures_.reset_handles();
+    shader_.reset_handles();
 }
 
 void HgRenderer::draw_scene(const osaka::gl::Functions& gl,

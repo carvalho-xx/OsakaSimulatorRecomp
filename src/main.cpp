@@ -235,6 +235,10 @@ int main(int argc, char* argv[]) {
     uint64_t gl_gen = 0;
 
     auto init_gpu_resources = [&]() -> bool {
+        renderer.reset_gpu_handles();
+        room_gpu.reset_gpu_handles();
+        osaka_gpu.reset_gpu_handles();
+        font.reset_gpu_handles();
         if (!osaka::gl::load(gl)) {
             return false;
         }

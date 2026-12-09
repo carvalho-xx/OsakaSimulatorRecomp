@@ -221,6 +221,38 @@ void test_font_and_ui_unit() {
         fail("BitmapFont::measure mismatch");
     }
 
+    // Verify exact 16x16 grid UV mapping for FONTTABLE.tga (starts at ASCII 0x20 in cell 0,0):
+    // ' ' (0x20) -> (col=0, row=0), '0' (0x30) -> (col=0, row=1), ':' (0x3A) -> (col=10, row=1),
+    // 'A' (0x41) -> (col=1, row=2), 'a' (0x61) -> (col=1, row=4).
+    struct GlyphExpect {
+        char ch;
+        uint32_t col;
+        uint32_t row;
+    };
+    constexpr GlyphExpect kGlyphChecks[] = {
+        {' ', 0u,  0u},
+        {'0', 0u,  1u},
+        {':', 10u, 1u},
+        {'A', 1u,  2u},
+        {'a', 1u,  4u},
+    };
+    for (const auto& g : kGlyphChecks) {
+        std::string s(1, g.ch);
+        font.build_quads(s, 0.0f, 0.0f, 1.0f, verts);
+        if (verts.size() != 6u) {
+            fail("BitmapFont expected 6 vertices for single glyph");
+            continue;
+        }
+        const float exp_u0 = static_cast<float>(g.col) / 16.0f;
+        const float exp_v0 = static_cast<float>(g.row) / 16.0f;
+        const float exp_u1 = exp_u0 + 1.0f / 16.0f;
+        const float exp_v1 = exp_v0 + 1.0f / 16.0f;
+        if (std::fabs(verts[0].u - exp_u0) > 1e-5f || std::fabs(verts[0].v - exp_v0) > 1e-5f ||
+            std::fabs(verts[2].u - exp_u1) > 1e-5f || std::fabs(verts[2].v - exp_v1) > 1e-5f) {
+            fail(std::string("BitmapFont UV mismatch for glyph '") + g.ch + "'");
+        }
+    }
+
     // ConfigMenu screen_to_ui centering test.
     float ux = 0.0f;
     float uy = 0.0f;

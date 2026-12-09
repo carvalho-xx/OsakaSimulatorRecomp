@@ -175,6 +175,13 @@ void BitmapFont::destroy_gpu(const osaka::gl::Functions& gl) {
     }
 }
 
+void BitmapFont::reset_gpu_handles() {
+    vbo_ = 0;
+    vao_ = 0;
+    tex_id_ = 0;
+    program_ = 0;
+}
+
 void BitmapFont::build_quads(std::string_view text,
                              float start_x,
                              float start_y,
@@ -195,11 +202,13 @@ void BitmapFont::build_quads(std::string_view text,
             continue;
         }
         const auto code = static_cast<uint8_t>(ch);
-        if (code < 0x20u) {
+        // FONTTABLE.tga (256x256, 16x16 grid) begins at ASCII 0x20 (' ') in cell (0, 0).
+        if (code < 0x20u || code > 0x7Eu) {
             continue;
         }
-        const uint32_t col = code % kGridCols;
-        const uint32_t row = code / kGridCols;
+        const uint32_t glyph_idx = static_cast<uint32_t>(code - 0x20u);
+        const uint32_t col = glyph_idx % kGridCols;
+        const uint32_t row = glyph_idx / kGridCols;
         const float u0 = static_cast<float>(col) * inv_cols;
         const float v0 = static_cast<float>(row) * inv_rows;
         const float u1 = u0 + inv_cols;

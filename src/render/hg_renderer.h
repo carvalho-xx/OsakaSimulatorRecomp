@@ -116,6 +116,7 @@ public:
     bool init(const osaka::gl::Functions& gl,
               const std::vector<osaka::assets::BinArchive>* texture_archives);
     void destroy();
+    void reset_handles();
 
     // Resolves a texture filename/key (case-insensitive via BinArchive::normalize_key).
     // Falls back to the 1x1 white texture when missing or "__NOTEX__".
@@ -143,6 +144,7 @@ public:
 
     bool upload(const osaka::gl::Functions& gl, const HgSceneState& state);
     void destroy(const osaka::gl::Functions& gl);
+    void reset_gpu_handles();
 
     // Override texture filename for a logical texture name (e.g. "osaka_skinBody" -> "osaka_skinAzmanga.tga").
     void set_texture_override(std::string_view logical_tex_name, std::string_view tga_filename);
@@ -163,6 +165,7 @@ public:
               const std::vector<osaka::assets::BinArchive>* texture_archives,
               std::string* error_out = nullptr);
     void destroy(const osaka::gl::Functions& gl);
+    void reset_gpu_handles();
 
     void draw_scene(const osaka::gl::Functions& gl,
                     const HgSceneState& state,
