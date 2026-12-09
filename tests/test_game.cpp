@@ -5,11 +5,13 @@
 #include "game/ending_sequence.h"
 #include "game/item_catalog.h"
 #include "game/osaka_fsm.h"
+#include "game/room_props.h"
 #include "game/tsuhan_tv.h"
 #include "hg/hg_loader.h"
 #include "platform/config.h"
 #include "platform/save_data.h"
 #include "render/hg_renderer.h"
+#include "ui/config_menu.h"
 
 #include <cmath>
 #include <cstdio>
@@ -137,12 +139,20 @@ void test_shop_and_time_unit() {
     shop.update(2.0f, inv, rng, nullptr);
     check(inv.money() == 700, "passive yen accrual adds 200 yen over 2s");
 
-    // Broadcast + insufficient funds check.
+    // Broadcast + insufficient funds check + TsuHanTV_HitTestBuyButton (VA 0x00426860).
     const auto* chair = osaka::game::find_item_def("chair");
     check(chair != nullptr, "chair item exists");
     inv.set_owned("chair", false);
     check(shop.start_broadcast(chair, inv.money(), nullptr), "start_broadcast succeeds");
     check(shop.state() == osaka::game::ShopState::Broadcasting, "shop state is Broadcasting");
+    // At 640x640, tv_x=+15000, tv_y=-4000, tv_scale=1.0:
+    // Screen center (320, 320) -> local_x = -15000 (in [-32000,0)), local_y = +4000 (in [0,24000)) -> HIT!
+    check(shop.hit_test_buy_button(320.0f, 320.0f, 640, 640),
+          "TsuHanTV_HitTestBuyButton hits center of TV screen at 640x640");
+    check(!shop.hit_test_buy_button(620.0f, 620.0f, 640, 640),
+          "TsuHanTV_HitTestBuyButton misses outside bottom-right corner at 640x640");
+    check(shop.hit_test_buy_button(600.0f, 600.0f, 1200, 1200),
+          "TsuHanTV_HitTestBuyButton scales cleanly to 1200x1200");
     check(shop.purchase_current_offer(inv, nullptr) == osaka::game::PurchaseResult::InsufficientFunds,
           "purchase fails with InsufficientFunds when money < price");
     check(!inv.is_owned("chair"), "chair remains unowned after failed purchase");
@@ -199,12 +209,13 @@ void test_shop_and_time_unit() {
 }
 
 void test_full_loop_with_assets(const fs::path& data_dir, const fs::path& tmp_dir) {
-    osaka::assets::BinArchive model00, model01, model03, model04;
+    osaka::assets::BinArchive model00, model01, model02, model03, model04;
     osaka::assets::BinArchive anim00, anim01, anim03;
     std::string err;
 
     check(model00.load(data_dir, *osaka::assets::find_archive("model00"), &err), "load model00");
     check(model01.load(data_dir, *osaka::assets::find_archive("model01"), &err), "load model01");
+    check(model02.load(data_dir, *osaka::assets::find_archive("model02"), &err), "load model02");
     check(model03.load(data_dir, *osaka::assets::find_archive("model03"), &err), "load model03");
     check(model04.load(data_dir, *osaka::assets::find_archive("model04"), &err), "load model04");
     check(anim00.load(data_dir, *osaka::assets::find_archive("animation00"), &err), "load anim00");
@@ -251,6 +262,42 @@ void test_full_loop_with_assets(const fs::path& data_dir, const fs::path& tmp_di
           "load_progress reads original tsu_han.dat when save_dir has no save yet");
     check(session.inventory().money() == 7940, "loaded original money == 7940");
     check(session.inventory().unlocked_count() == 19u, "loaded original unlocked_count == 19");
+
+    // Verify all 35 cataloged accessory nodes exist verbatim inside OSAKA.hgm.
+    size_t acce_checked = 0;
+    bool all_acce_nodes_exist = true;
+    for (const auto& def : cat) {
+        if (def.accessory_node != nullptr) {
+            ++acce_checked;
+            if (session.osaka().scene_state().find_node(def.accessory_node) < 0) {
+                std::fprintf(stderr, "Missing OSAKA.hgm node for %s: %s\n", def.id, def.accessory_node);
+                all_acce_nodes_exist = false;
+            }
+        }
+    }
+    check(acce_checked >= 35u && all_acce_nodes_exist,
+          "all 35 cataloged accessory nodes exist verbatim in OSAKA.hgm");
+
+    // Verify RoomPropsManager loads all 23 room props + 10 outfit meshes and animates cleanly.
+    osaka::game::RoomPropsManager props;
+    check(props.init(model00, model04, &err), "RoomPropsManager::init loads all props & outfits");
+    check(props.loaded_prop_count() >= 23u, "RoomPropsManager loaded >= 23 room props");
+    check(props.loaded_outfit_mesh_count() == 10u, "RoomPropsManager loaded all 10 model04 outfits");
+    props.update(session.inventory(), session.osaka());
+    check(props.visible_prop_count() >= 4u, "owned furniture props are visible in room");
+    check(props.find_prop("chair") != nullptr && props.find_prop("chair")->visible_now,
+          "owned chair prop is visible");
+
+    // Verify ConfigMenu extracts exact hitboxes from CONFIGMENU.hgm nodes (e.g. ok0 at x=+124, z=+136).
+    osaka::ui::ConfigMenuController cfg_menu;
+    check(cfg_menu.init(model02, &err), "ConfigMenuController::init loads CONFIGMENU.hgm");
+    const auto& ok_r = cfg_menu.close_button_rect();
+    check(ok_r.contains(124.0f, 136.0f), "ConfigMenu ok0 hitbox matches CONFIGMENU.hgm node (124,136)");
+    const auto& quit_r = cfg_menu.exit_button_rect();
+    check(quit_r.contains(8.0f, 136.0f), "ConfigMenu quit0 hitbox matches CONFIGMENU.hgm node (8,136)");
+    const auto& init_r = cfg_menu.clear_button_rect();
+    check(init_r.contains(-108.0f, 136.0f),
+          "ConfigMenu initialize0 hitbox matches CONFIGMENU.hgm node (-108,136)");
 
     // Verify strict write guard against data_dir.
     check(!session.save_progress(data_dir, data_dir, &camera, &err),
