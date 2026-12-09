@@ -32,3 +32,13 @@ target_link_libraries(hg_viewer
         osaka_render
         osaka_warnings
 )
+
+add_executable(sound_test
+    sound_test/main.cpp
+)
+
+target_link_libraries(sound_test
+    PRIVATE
+        osaka_audio
+        osaka_warnings
+)

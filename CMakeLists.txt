@@ -109,6 +109,31 @@ target_link_libraries(osaka_platform
         osaka_warnings
 )
 
+add_library(osaka_audio STATIC
+    src/audio/wav_decoder.cpp
+    src/audio/sound_manager.cpp
+)
+
+target_include_directories(osaka_audio
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+if(TARGET SDL2::SDL2)
+    target_link_libraries(osaka_audio PUBLIC SDL2::SDL2)
+else()
+    target_include_directories(osaka_audio PUBLIC ${SDL2_INCLUDE_DIRS})
+    target_link_libraries(osaka_audio PUBLIC ${SDL2_LIBRARIES})
+endif()
+
+target_link_libraries(osaka_audio
+    PUBLIC
+        osaka_assets
+        osaka_platform
+    PRIVATE
+        osaka_warnings
+)
+
 add_executable(osaka-sim
     src/main.cpp
 )
@@ -119,6 +144,7 @@ endif()
 
 target_link_libraries(osaka-sim
     PRIVATE
+        osaka_audio
         osaka_platform
         osaka_render
         osaka_warnings
