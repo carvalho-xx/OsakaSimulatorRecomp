@@ -21,11 +21,32 @@ add_test(
     COMMAND $<TARGET_FILE:test_bin_archive>
 )
 
+add_executable(test_hg_loader
+    test_hg_loader.cpp
+)
+
+target_link_libraries(test_hg_loader
+    PRIVATE
+        osaka_assets
+        osaka_hg
+        osaka_warnings
+)
+
+add_test(
+    NAME hg_loader_unit
+    COMMAND $<TARGET_FILE:test_hg_loader>
+)
+
 set(OSAKA_ORIG_DATA_DIR "${CMAKE_SOURCE_DIR}/Osaka Simulator FINAL")
 if(EXISTS "${OSAKA_ORIG_DATA_DIR}/model/model00.bin")
     add_test(
         NAME bin_archive_validate_all_17
         COMMAND $<TARGET_FILE:test_bin_archive> --data-dir "${OSAKA_ORIG_DATA_DIR}"
+    )
+
+    add_test(
+        NAME hg_loader_validate_all_229
+        COMMAND $<TARGET_FILE:test_hg_loader> --data-dir "${OSAKA_ORIG_DATA_DIR}"
     )
 
     if(TARGET bin_extractor)
@@ -42,6 +63,33 @@ if(EXISTS "${OSAKA_ORIG_DATA_DIR}/model/model00.bin")
             COMMAND $<TARGET_FILE:bin_extractor> --data-dir "${OSAKA_ORIG_DATA_DIR}" --out-dir "${OSAKA_ORIG_DATA_DIR}/sub"
         )
         set_tests_properties(bin_extractor_refuses_data_dir_write PROPERTIES
+            WILL_FAIL TRUE
+        )
+    endif()
+
+    if(TARGET hgm_inspect)
+        add_test(
+            NAME hgm_inspect_export_osaka
+            COMMAND $<TARGET_FILE:hgm_inspect>
+                --data-dir "${OSAKA_ORIG_DATA_DIR}"
+                --archive model04
+                --entry model/osaka/osaka.hgm
+                --export-obj "${CMAKE_BINARY_DIR}/test_exports/osaka.obj"
+                --export-gltf "${CMAKE_BINARY_DIR}/test_exports/osaka.gltf"
+        )
+        set_tests_properties(hgm_inspect_export_osaka PROPERTIES
+            PASS_REGULAR_EXPRESSION "Exported glTF 2\\.0"
+        )
+
+        add_test(
+            NAME hgm_inspect_refuses_data_dir_write
+            COMMAND $<TARGET_FILE:hgm_inspect>
+                --data-dir "${OSAKA_ORIG_DATA_DIR}"
+                --archive model04
+                --entry OSAKA
+                --export-obj "${OSAKA_ORIG_DATA_DIR}/bad.obj"
+        )
+        set_tests_properties(hgm_inspect_refuses_data_dir_write PROPERTIES
             WILL_FAIL TRUE
         )
     endif()
