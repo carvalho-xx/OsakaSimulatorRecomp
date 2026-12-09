@@ -177,7 +177,23 @@ void test_all_252_tgas_and_osaka_skinning(const fs::path& data_dir) {
              ", max_err=" + std::to_string(max_bind_err) + ")");
     }
 
-    // 3. Apply OSAKACHAIR00.hga and verify bone palettes are finite and deformed from rest pose.
+    // 3. Verify osakaRoot 16.66f scale (VA 0x0042E5B7) places koshi pelvis at ~72.8 cm
+    //    and maruKage shadow disc at y = 1.0f (VA 0x00445749).
+    state.set_node_rest_scale("osakaRoot", 16.66f, 16.66f, 16.66f);
+    state.reset_to_rest_pose();
+    state.update_world_matrices();
+    const auto koshi_scaled = state.node_world_position("koshi");
+    if (koshi_scaled.y < 70.0f || koshi_scaled.y > 76.0f) {
+        fail("Expected scaled koshi.y ~72.8 cm, got " + std::to_string(koshi_scaled.y));
+    }
+    state.set_node_current_translation("maruKage", koshi_scaled.x, 1.0f, koshi_scaled.z);
+    state.update_world_matrices();
+    const auto kage_pos = state.node_world_position("maruKage");
+    if (std::fabs(kage_pos.y - 1.0f) > 1e-4f) {
+        fail("Expected maruKage.y == 1.0f, got " + std::to_string(kage_pos.y));
+    }
+
+    // 4. Apply OSAKACHAIR00.hga and verify bone palettes are finite and deformed from rest pose.
     const size_t applied = state.apply_animation(anim_file, 45.0f, true);
     state.update_world_matrices();
     if (applied < 100u) {

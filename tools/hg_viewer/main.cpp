@@ -255,6 +255,10 @@ int main(int argc, char* argv[]) {
 
     osaka::render::HgSceneState osaka_state;
     osaka_state.init_from_file(std::move(osaka_file));
+    // Original Osaka_Init (VA 0x0042E5B7) scales osakaRoot by 16.66f (0x418547AE)
+    // to match room.hgm centimeter coordinates (~151.4 cm tall) and maruKage shadow scale.
+    constexpr float kOsakaRootScale = 16.66f;
+    osaka_state.set_node_rest_scale("osakaRoot", kOsakaRootScale, kOsakaRootScale, kOsakaRootScale);
     bool show_accessories = false;
     osaka_state.set_node_visible_override("headAcce", show_accessories);
     osaka_state.update_world_matrices();
@@ -275,10 +279,10 @@ int main(int argc, char* argv[]) {
     light.ambient = {0.45f, 0.45f, 0.48f};
     light.diffuse = {0.75f, 0.74f, 0.72f};
 
-    float cam_yaw = 0.25f;
-    float cam_pitch = 0.22f;
-    float cam_dist = 320.0f;
-    osaka::render::Vec3 cam_target = {0.0f, 90.0f, 0.0f};
+    float cam_yaw = 0.0f;
+    float cam_pitch = 0.16f;
+    float cam_dist = 240.0f;
+    osaka::render::Vec3 cam_target = {0.0f, 85.0f, 0.0f};
 
     bool dragging = false;
     bool anim_paused = false;
@@ -378,9 +382,9 @@ int main(int argc, char* argv[]) {
                     wireframe = !wireframe;
                     break;
                 case SDLK_r:
-                    cam_yaw = 0.25f;
-                    cam_pitch = 0.22f;
-                    cam_dist = 320.0f;
+                    cam_yaw = 0.0f;
+                    cam_pitch = 0.16f;
+                    cam_dist = 240.0f;
                     break;
                 default:
                     break;
@@ -395,6 +399,14 @@ int main(int argc, char* argv[]) {
         osaka_state.reset_to_rest_pose();
         osaka_state.apply_animation(current_anim, anim_frame, true);
         osaka_state.update_world_matrices();
+
+        // Track Osaka's pelvis (koshi) just like Osaka_Update (VA 0x00445749):
+        // place maruKage shadow disc at (koshi.x, 1.0f, koshi.z) above floor and frame camera on her.
+        const osaka::render::Vec3 koshi_pos = osaka_state.node_world_position("koshi");
+        osaka_state.set_node_current_translation("maruKage", koshi_pos.x, 1.0f, koshi_pos.z);
+        osaka_state.update_world_matrices();
+
+        cam_target = {koshi_pos.x, koshi_pos.y + 15.0f, koshi_pos.z};
 
         int draw_w = 0;
         int draw_h = 0;
@@ -418,8 +430,10 @@ int main(int argc, char* argv[]) {
         };
         const float aspect = static_cast<float>(draw_w) / static_cast<float>(draw_h);
         const auto view = osaka::render::mat4_look_at_lh(eye, cam_target, {0.0f, 1.0f, 0.0f});
+        // Tighter near/far ratio (15..15000 vs original 100..10000 at VA 0x0050D29C)
+        // keeps 24-bit depth buffer crisp while still rendering the sky dome and allowing close-up zoom.
         const auto proj =
-            osaka::render::mat4_perspective_lh_gl(45.0f * kPi / 180.0f, aspect, 5.0f, 20000.0f);
+            osaka::render::mat4_perspective_lh_gl(45.0f * kPi / 180.0f, aspect, 15.0f, 15000.0f);
         const auto view_proj = osaka::render::mat4_mul(view, proj);
 
         if (show_room) {

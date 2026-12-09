@@ -273,6 +273,43 @@ void HgSceneState::set_node_visible_override(std::string_view name, bool visible
     vis_overrides_[std::string(name)] = visible;
 }
 
+void HgSceneState::set_node_rest_scale(std::string_view name, float sx, float sy, float sz) {
+    const int idx = find_node(name);
+    if (idx < 0) {
+        return;
+    }
+    auto& n = nodes_[static_cast<size_t>(idx)];
+    n.rest_s[0] = sx;
+    n.rest_s[1] = sy;
+    n.rest_s[2] = sz;
+    n.cur_s[0] = sx;
+    n.cur_s[1] = sy;
+    n.cur_s[2] = sz;
+}
+
+void HgSceneState::set_node_current_translation(std::string_view name,
+                                                float tx,
+                                                float ty,
+                                                float tz) {
+    const int idx = find_node(name);
+    if (idx < 0) {
+        return;
+    }
+    auto& n = nodes_[static_cast<size_t>(idx)];
+    n.cur_t[0] = tx;
+    n.cur_t[1] = ty;
+    n.cur_t[2] = tz;
+}
+
+Vec3 HgSceneState::node_world_position(std::string_view name) const {
+    const int idx = find_node(name);
+    if (idx < 0) {
+        return {0.0f, 0.0f, 0.0f};
+    }
+    const auto& w = nodes_[static_cast<size_t>(idx)].world;
+    return {w.m[3][0], w.m[3][1], w.m[3][2]};
+}
+
 // --- TextureCache ---
 
 bool TextureCache::init(const osaka::gl::Functions& gl,
@@ -562,13 +599,18 @@ void HgRenderer::draw_scene(const osaka::gl::Functions& gl,
 
     auto render_batch = [&](const std::vector<DrawItem>& batch, bool alpha_pass) {
         if (alpha_pass) {
+            // Matches Hg_RenderQueue_Flush (VA 0x004715F0): D3DRS_ZWRITEENABLE = FALSE
+            // on transparent pass, plus negative polygon offset to prevent coplanar decal Z-fighting.
             glEnable(GL_BLEND);
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-            glDepthMask(GL_TRUE);
-            gl.Uniform1f(shader_.u_alpha_test, 0.05f);
+            glDepthMask(GL_FALSE);
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(-2.0f, -2.0f);
+            gl.Uniform1f(shader_.u_alpha_test, 0.01f);
         } else {
             glDisable(GL_BLEND);
             glDepthMask(GL_TRUE);
+            glDisable(GL_POLYGON_OFFSET_FILL);
             gl.Uniform1f(shader_.u_alpha_test, 0.0f);
         }
 
@@ -612,7 +654,10 @@ void HgRenderer::draw_scene(const osaka::gl::Functions& gl,
 
     gl.BindVertexArray(0);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    glDisable(GL_POLYGON_OFFSET_FILL);
     glDisable(GL_BLEND);
+    // Restore depth writes before next frame's glClear(GL_DEPTH_BUFFER_BIT).
+    glDepthMask(GL_TRUE);
 }
 
 } // namespace osaka::render

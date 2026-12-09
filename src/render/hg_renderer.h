@@ -82,6 +82,15 @@ public:
     // Optional per-node visibility override (e.g. toggling sky domes or accessories).
     void set_node_visible_override(std::string_view name, bool visible);
 
+    // Sets a node's rest scale (persists across reset_to_rest_pose, e.g. osakaRoot = 16.66f at VA 0x0042E5B7).
+    void set_node_rest_scale(std::string_view name, float sx, float sy, float sz);
+
+    // Sets a node's current translation directly (e.g. maruKage tracking koshi at y=1.0f, VA 0x00445749).
+    void set_node_current_translation(std::string_view name, float tx, float ty, float tz);
+
+    // Returns the world-space translation of a node (or {0,0,0} if not found).
+    Vec3 node_world_position(std::string_view name) const;
+
 private:
     osaka::hg::HgFile file_;
     std::vector<RuntimeNode> nodes_;

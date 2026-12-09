@@ -148,7 +148,11 @@ Validado diretamente sobre todas as 57 juntas de `model04/OSAKA.hgm` com erro m�
 3. **Hierarquia:** `World[child] = Local[child] * World[parent]`.
 4. **Paleta de Skinning:** `BoneMatrix[i] = InvBind[i] * World[joint_i]`.
 5. **Upload para OpenGL 3.3 Core:** como o armazenamento row-major de `M` (row-vector) coincide byte-a-byte com o armazenamento column-major de `M^T` (column-vector), o upload com `glUniformMatrix4fv(..., GL_FALSE, &M.m[0][0])` faz `M_gl * vec4(v, 1.0)` produzir exatamente o mesmo vetor sem transposição extra.
-6. **Culling (`0x00473490`):** `double_sided == false` → `D3DCULL_CW` (correspondente a `glCullFace(GL_BACK)` com `glFrontFace(GL_CCW)` ou `GL_CW` conforme a matriz de projeção LH); `double_sided == true` → `glDisable(GL_CULL_FACE)`.
+6. **Culling (`0x00473490`):** `double_sided == false` → `D3DCULL_CW` (`glFrontFace(GL_CCW)` + `glCullFace(GL_BACK)`); `double_sided == true` → `glDisable(GL_CULL_FACE)`.
+7. **Escala da Osaka, Sombra (`maruKage`) e Depth Write:**
+   - Em `FUN_0042d8c0` (`0x0042E5B7`), o jogo escala o nó `osakaRoot` por **`16.66f`** (`0x418547AE`, inverso da escala `0.06` dos acessórios), levando a malha da Osaka (`0..9,09`) para `~151,4` unidades (compatível com `room.hgm` e `maruKage`).
+   - Em `Osaka_Update` (`0x00445630`, linha `0x00445749`), o disco de sombra `maruKage` acompanha `(koshi.x, 1.0f, koshi.z)` — **`1,0` unidade acima do chão** (`0x3F800000`).
+   - Em `Hg_RenderQueue_Flush` (`0x004715F0`), o passe opaco usa `D3DRS_ZWRITEENABLE = TRUE` e o passe transparente usa **`D3DRS_ZWRITEENABLE = FALSE`** (`glDepthMask(GL_FALSE)` + `glPolygonOffset` negativo no OpenGL). A câmera principal original (`0x0050D29C`) usa `z_near = 100.0f`, `z_far = 10000.0f`.
 
 ---
 
