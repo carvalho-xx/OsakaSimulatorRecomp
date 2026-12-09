@@ -1,0 +1,406 @@
+// Automated unit + integration tests for Phase 6 (Hirahira cloth dynamics stability,
+// RoomCamera Manual/Auto & limiter bounds, LH 3D raycast/picking, BitmapFont quad generation,
+// ConfigMenuController, ScreenSaverController, and TvHudController).
+// Reads strictly read-only from --data-dir.
+
+#include "assets/bin_archive.h"
+#include "assets/bin_manifest.h"
+#include "audio/sound_manager.h"
+#include "engine/camera.h"
+#include "engine/cloth_dynamics.h"
+#include "engine/raycast.h"
+#include "hg/hg_loader.h"
+#include "platform/config.h"
+#include "platform/save_data.h"
+#include "render/hg_renderer.h"
+#include "ui/bitmap_font.h"
+#include "ui/config_menu.h"
+#include "ui/screen_saver.h"
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+int g_failures = 0;
+
+void fail(const std::string& msg) {
+    std::fprintf(stderr, "[FAIL] %s\n", msg.c_str());
+    ++g_failures;
+}
+
+void test_cloth_unit() {
+    using namespace osaka::engine;
+
+    // 4-vertex synthetic cloth strip: v0/v1 pinned (weight=0), v2/v3 free (weight=1), plus UV seam v3==v4.
+    osaka::hg::HgGeometry geom;
+    geom.name = "testCloth";
+    auto make_v = [](float x, float y, float z, float dyn_w) {
+        osaka::hg::HgVertex v{};
+        v.pos[0] = x;
+        v.pos[1] = y;
+        v.pos[2] = z;
+        v.normal[0] = 0.0f;
+        v.normal[1] = 0.0f;
+        v.normal[2] = -1.0f;
+        v.weight_count = 1;
+        v.bone_indices[0] = 0;
+        v.weights[0] = dyn_w;
+        return v;
+    };
+    geom.vertices = {
+        make_v(0.0f, 10.0f, 0.0f, 0.0f), // pinned
+        make_v(2.0f, 10.0f, 0.0f, 0.0f), // pinned
+        make_v(0.0f, 8.0f,  1.0f, 1.0f), // free
+        make_v(2.0f, 8.0f,  1.0f, 1.0f), // free
+        make_v(2.0f, 8.0f,  1.0f, 1.0f), // UV-seam duplicate of v3
+    };
+
+    osaka::hg::HgMaterial mat;
+    mat.dynamics_bone_index = 0;
+    mat.springs = {
+        {0, 2, 1.0f},
+        {1, 3, 1.0f},
+        {2, 3, 1.0f},
+        {0, 3, 0.8f},
+        {4, 3, 1.0f}, // zero-length seam weld
+    };
+
+    ClothSimulator sim;
+    if (!sim.init(geom, mat) || sim.particle_count() != 5u || sim.spring_count() != 5u ||
+        sim.pinned_count() != 2u || sim.seam_weld_count() != 1u) {
+        fail("ClothSimulator synthetic init counts mismatch");
+        return;
+    }
+
+    for (int i = 0; i < 300; ++i) {
+        sim.step_unskinned(1.0f / 30.0f, true);
+        if (!sim.is_numerically_stable(500.0f)) {
+            fail("ClothSimulator became unstable at step " + std::to_string(i));
+            return;
+        }
+    }
+
+    // Pinned vertices must stay fixed; free vertices must hang below rest pose; seam v4 == v3.
+    const auto& pos = sim.positions();
+    if (std::fabs(pos[0].y - 10.0f) > 1e-4f || std::fabs(pos[1].y - 10.0f) > 1e-4f) {
+        fail("ClothSimulator moved pinned vertices");
+    }
+    if (pos[2].y >= 8.0f || pos[3].y >= 8.0f) {
+        fail("ClothSimulator free cloth did not sag under gravity");
+    }
+    if (std::fabs(pos[4].x - pos[3].x) > 1e-5f || std::fabs(pos[4].y - pos[3].y) > 1e-5f ||
+        std::fabs(pos[4].z - pos[3].z) > 1e-5f) {
+        fail("ClothSimulator zero-length seam weld failed (v4 != v3)");
+    }
+
+    // HirahiraMode == false must snap back to rigid rest pose.
+    sim.step_unskinned(1.0f / 30.0f, false);
+    if (std::fabs(sim.positions()[2].y - 8.0f) > 1e-4f) {
+        fail("ClothSimulator did not snap to rigid pose with hirahira_enabled=false");
+    }
+}
+
+void test_camera_and_raycast_unit() {
+    using namespace osaka::engine;
+
+    RoomCamera cam;
+    cam.reset();
+
+    // Limiter clamping checks (VA 0x0040A200).
+    cam.set_target({-9999.0f, 9999.0f, 9999.0f});
+    cam.set_zoom(50.0f);
+    if (std::fabs(cam.target().x - (-500.0f)) > 1e-4f ||
+        std::fabs(cam.target().y - 300.0f) > 1e-4f ||
+        std::fabs(cam.target().z - 350.0f) > 1e-4f ||
+        std::fabs(cam.zoom() - 800.0f) > 1e-4f) {
+        fail("RoomCamera limiter lower/upper clamping mismatch");
+    }
+
+    // Exact eye height equation (VA 0x00409D60).
+    cam.set_target({0.0f, 80.0f, 0.0f});
+    cam.set_zoom(1200.0f);
+    const auto eye = cam.eye_position();
+    const float expected_horiz = std::sqrt(950.0f * 950.0f + 850.0f * 850.0f);
+    const float expected_eye_y = 650000.0f / expected_horiz - 50.0f;
+    if (std::fabs(eye.x - 950.0f) > 1e-3f || std::fabs(eye.z - 850.0f) > 1e-3f ||
+        std::fabs(eye.y - expected_eye_y) > 1e-2f) {
+        fail("RoomCamera eye position equation mismatch");
+    }
+
+    // Manual pan & zoom.
+    cam.set_mode(CameraMode::Manual);
+    const float z_before = cam.zoom();
+    cam.apply_manual_input(40.0f, -20.0f, 1.0f);
+    if (cam.zoom() >= z_before) {
+        fail("RoomCamera manual wheel zoom-in did not decrease zoom");
+    }
+
+    // Auto convergence.
+    cam.set_mode(CameraMode::Auto);
+    for (int i = 0; i < 60; ++i) {
+        cam.update_auto({100.0f, 70.0f, -50.0f}, 1500.0f, 1.0f / 30.0f);
+    }
+    if (std::fabs(cam.target().x - 100.0f) > 1.0f || std::fabs(cam.zoom() - 1500.0f) > 5.0f) {
+        fail("RoomCamera auto tracking failed to converge");
+    }
+
+    // SaveData round-trip.
+    osaka::platform::SaveData sd{};
+    cam.store_to_save(sd);
+    RoomCamera cam2;
+    cam2.load_from_save(sd);
+    if (std::fabs(cam2.zoom() - cam.zoom()) > 1e-4f ||
+        std::fabs(cam2.target().x - cam.target().x) > 1e-4f) {
+        fail("RoomCamera SaveData round-trip mismatch");
+    }
+
+    // Raycast matrix inverse & center-screen ray hitting camera target.
+    const auto vp = cam.view_proj_matrix(1.0f);
+    osaka::render::Mat4 inv_vp{};
+    if (!mat4_inverse(vp, inv_vp)) {
+        fail("mat4_inverse failed on valid view_proj matrix");
+        return;
+    }
+    const auto prod = osaka::render::mat4_mul(vp, inv_vp);
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            const float expected = (r == c) ? 1.0f : 0.0f;
+            if (std::fabs(prod.m[r][c] - expected) > 1e-3f) {
+                fail("mat4_inverse * M != Identity");
+                return;
+            }
+        }
+    }
+
+    Ray center_ray{};
+    if (!screen_to_world_ray(320.0f, 320.0f, 640.0f, 640.0f, vp, center_ray)) {
+        fail("screen_to_world_ray failed");
+        return;
+    }
+    float hit_t = 0.0f;
+    if (!intersect_ray_sphere(center_ray, cam.target(), 10.0f, &hit_t) || hit_t <= 0.0f) {
+        fail("Center-screen ray missed camera target sphere");
+    }
+    if (!intersect_ray_aabb(center_ray,
+                            {cam.target().x - 5.0f, cam.target().y - 5.0f, cam.target().z - 5.0f},
+                            {cam.target().x + 5.0f, cam.target().y + 5.0f, cam.target().z + 5.0f})) {
+        fail("Center-screen ray missed camera target AABB");
+    }
+    Ray tri_ray{{0.0f, 0.0f, -5.0f}, {0.0f, 0.0f, 1.0f}};
+    if (!intersect_ray_triangle(tri_ray, {-1.0f, -1.0f, 0.0f}, {1.0f, -1.0f, 0.0f},
+                                {0.0f, 1.0f, 0.0f}, &hit_t) ||
+        std::fabs(hit_t - 5.0f) > 1e-4f) {
+        fail("intersect_ray_triangle hit mismatch");
+    }
+}
+
+void test_font_and_ui_unit() {
+    osaka::ui::BitmapFont font;
+    std::vector<osaka::ui::FontVertex> verts;
+    font.build_quads("AB\nCD", 10.0f, 20.0f, 1.0f, verts);
+    if (verts.size() != 4u * 6u) {
+        fail("BitmapFont::build_quads expected 24 vertices for 4 glyphs, got " +
+             std::to_string(verts.size()));
+    }
+    for (const auto& v : verts) {
+        if (v.u < 0.0f || v.u > 1.0f || v.v < 0.0f || v.v > 1.0f) {
+            fail("BitmapFont UV out of [0, 1]");
+            break;
+        }
+    }
+    const auto metrics = font.measure("AB\nCD", 1.0f);
+    if (metrics.glyph_count != 4u || metrics.width <= 0.0f || metrics.height < 32.0f) {
+        fail("BitmapFont::measure mismatch");
+    }
+
+    // ConfigMenu screen_to_ui centering test.
+    float ux = 0.0f;
+    float uy = 0.0f;
+    osaka::ui::ConfigMenuController::screen_to_ui(320.0f, 240.0f, 640, 480, ux, uy);
+    if (std::fabs(ux) > 1e-4f || std::fabs(uy) > 1e-4f) {
+        fail("ConfigMenuController::screen_to_ui center did not map to (0, 0)");
+    }
+}
+
+void test_real_cloth_font_and_ui_assets(const fs::path& data_dir) {
+    std::string err;
+    osaka::assets::BinArchive model01;
+    osaka::assets::BinArchive model02;
+    osaka::assets::BinArchive model04;
+    osaka::assets::BinArchive anim00;
+    osaka::assets::BinArchive anim01;
+    osaka::assets::BinArchive anim02;
+    osaka::assets::BinArchive tex00;
+
+    if (!model01.load(data_dir, *osaka::assets::find_archive("model01"), &err) ||
+        !model02.load(data_dir, *osaka::assets::find_archive("model02"), &err) ||
+        !model04.load(data_dir, *osaka::assets::find_archive("model04"), &err) ||
+        !anim00.load(data_dir, *osaka::assets::find_archive("animation00"), &err) ||
+        !anim01.load(data_dir, *osaka::assets::find_archive("animation01"), &err) ||
+        !anim02.load(data_dir, *osaka::assets::find_archive("animation02"), &err) ||
+        !tex00.load(data_dir, *osaka::assets::find_archive("texture00"), &err)) {
+        fail("Failed to load archives for Phase 6 test: " + err);
+        return;
+    }
+
+    // 1. Validate Hirahira cloth simulation on BOTH DYNAMICSCLOTHPINK and DYNAMICSCLOTHBLUE
+    //    driven by OSAKA.hgm + OSAKACHAIRRIDE00.hga for 300 frames (10 seconds).
+    osaka::hg::HgFile osaka_file;
+    osaka::hg::HgFile anim_file;
+    if (!osaka::hg::parse_hg_stream(model04.find("OSAKA"), osaka_file, 0xFFFFFFFFu, &err) ||
+        !osaka::hg::parse_hg_stream(anim00.find("OSAKACHAIRRIDE00"), anim_file, 0xFFFFFFFFu, &err)) {
+        fail("Failed to parse OSAKA/OSAKACHAIRRIDE00: " + err);
+        return;
+    }
+    osaka::render::HgSceneState osaka_state;
+    osaka_state.init_from_file(std::move(osaka_file));
+    osaka_state.set_node_rest_scale("osakaRoot", 16.66f, 16.66f, 16.66f);
+
+    size_t total_springs_verified = 0;
+    for (const char* cloth_key : {"DYNAMICSCLOTHPINK", "DYNAMICSCLOTHBLUE"}) {
+        osaka::hg::HgFile cloth_file;
+        if (!osaka::hg::parse_hg_stream(model04.find(cloth_key), cloth_file, 0xFFFFFFFFu, &err)) {
+            fail(std::string(cloth_key) + ": parse failed: " + err);
+            continue;
+        }
+        for (size_t gi = 0; gi < cloth_file.geometries.size() && gi < cloth_file.materials.size();
+             ++gi) {
+            osaka::engine::ClothSimulator sim;
+            if (!sim.init(cloth_file.geometries[gi], cloth_file.materials[gi])) {
+                fail(std::string(cloth_key) + ": ClothSimulator::init failed");
+                continue;
+            }
+            total_springs_verified += sim.spring_count();
+            std::vector<osaka::render::Mat4> palette;
+            for (int f = 0; f < 300; ++f) {
+                osaka_state.reset_to_rest_pose();
+                osaka_state.apply_animation(anim_file, static_cast<float>(f), true);
+                osaka_state.update_world_matrices();
+                osaka_state.compute_bone_palette(cloth_file.materials[gi], palette);
+                sim.step(1.0f / 30.0f, palette, true);
+                if (!sim.is_numerically_stable(5000.0f)) {
+                    fail(std::string(cloth_key) + ": numerical instability at frame " +
+                         std::to_string(f));
+                    break;
+                }
+            }
+        }
+    }
+    if (total_springs_verified < 1400u) {
+        fail("Expected >= 1400 springs verified across Pink+Blue cloth, got " +
+             std::to_string(total_springs_verified));
+    }
+
+    // 2. Validate BitmapFont with real texture00/FONTTABLE.tga (256x256).
+    osaka::ui::BitmapFont font;
+    if (!font.load_from_archive(tex00, &err) || font.atlas_width() != 256u ||
+        font.atlas_height() != 256u) {
+        fail("BitmapFont FONTTABLE.tga validation failed: " + err);
+    }
+
+    // 3. Validate ConfigMenuController with real model02/CONFIGMENU.hgm + SoundManager Null backend.
+    osaka::platform::AppConfig cfg = osaka::platform::AppConfig::defaults();
+    osaka::audio::SoundManager audio;
+    audio.init(data_dir, cfg, osaka::audio::AudioBackend::Null, nullptr);
+
+    osaka::ui::ConfigMenuController menu;
+    if (!menu.init(model02, &err) || menu.scene_state().file().meshes.size() != 47u) {
+        fail("ConfigMenuController init failed: " + err);
+    } else {
+        menu.open(&audio);
+        if (!menu.is_open() || !menu.hit_test_panel(320.0f, 240.0f, 640, 480)) {
+            fail("ConfigMenuController open/hit_test failed");
+        }
+        // Click CameraMode Manual button (idx 0) in 640x480 viewport.
+        const auto& r_cam = menu.camera_toggle_rect(0);
+        const float click_x = 320.0f + (r_cam.x0 + r_cam.x1) * 0.5f;
+        const float click_y = 240.0f + (r_cam.y0 + r_cam.y1) * 0.5f;
+        const auto act = menu.handle_click(click_x, click_y, 640, 480, true, false, cfg, &audio);
+        if (act != osaka::ui::ConfigMenuAction::ConfigChanged || cfg.camera_mode != 0) {
+            fail("ConfigMenuController camera toggle click did not set camera_mode=0");
+        }
+        // Click Close button.
+        const auto& r_close = menu.close_button_rect();
+        const auto close_act = menu.handle_click(320.0f + (r_close.x0 + r_close.x1) * 0.5f,
+                                                 240.0f + (r_close.y0 + r_close.y1) * 0.5f,
+                                                 640,
+                                                 480,
+                                                 true,
+                                                 false,
+                                                 cfg,
+                                                 &audio);
+        if (close_act != osaka::ui::ConfigMenuAction::Closed || menu.is_open()) {
+            fail("ConfigMenuController close click failed");
+        }
+    }
+
+    // 4. Validate ScreenSaverController and TvHudController on real assets.
+    osaka::ui::ScreenSaverController saver;
+    if (!saver.init(model02, anim02, &err)) {
+        fail("ScreenSaverController init failed: " + err);
+    } else {
+        saver.set_idle_timeout(0.05f);
+        saver.update(0.06f);
+        if (!saver.is_active()) {
+            fail("ScreenSaverController failed to activate after idle timeout");
+        }
+        saver.update(0.033f);
+        saver.notify_activity();
+        if (saver.is_active()) {
+            fail("ScreenSaverController did not deactivate on activity");
+        }
+    }
+
+    osaka::ui::TvHudController tv_hud;
+    if (!tv_hud.init(model01, anim01, &err)) {
+        fail("TvHudController init failed: " + err);
+    } else {
+        tv_hud.update(1.0f / 30.0f);
+        tv_hud.set_money_value(7940);
+        if (tv_hud.dial_digit(0) != 0 || tv_hud.dial_digit(1) != 4 ||
+            tv_hud.dial_digit(2) != 9 || tv_hud.dial_digit(3) != 7) {
+            fail("TvHudController money dial digit extraction mismatch");
+        }
+    }
+
+    std::printf("[ok] Phase 6 validated: Pink+Blue cloth (%zu springs x 300 frames, stable), "
+                "FONTTABLE.tga (256x256), ConfigMenu (47 meshes), ScreenSaver, and TvHud\n",
+                total_springs_verified);
+}
+
+} // namespace
+
+int main(int argc, char* argv[]) {
+    fs::path data_dir;
+    for (int i = 1; i < argc; ++i) {
+        if (std::string_view(argv[i]) == "--data-dir" && i + 1 < argc) {
+            data_dir = argv[++i];
+        }
+    }
+
+    test_cloth_unit();
+    test_camera_and_raycast_unit();
+    test_font_and_ui_unit();
+
+    if (!data_dir.empty()) {
+        if (fs::exists(data_dir)) {
+            test_real_cloth_font_and_ui_assets(data_dir);
+        } else {
+            std::printf("[skip] Data directory not found (%s)\n", data_dir.string().c_str());
+        }
+    }
+
+    if (g_failures != 0) {
+        std::fprintf(stderr, "[FAILED] %d assertion(s) failed.\n", g_failures);
+        return 1;
+    }
+    return 0;
+}

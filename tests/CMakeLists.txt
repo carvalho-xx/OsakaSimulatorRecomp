@@ -82,6 +82,23 @@ add_test(
     COMMAND $<TARGET_FILE:test_audio>
 )
 
+add_executable(test_engine_ui
+    test_engine_ui.cpp
+)
+
+target_link_libraries(test_engine_ui
+    PRIVATE
+        osaka_audio
+        osaka_engine
+        osaka_ui
+        osaka_warnings
+)
+
+add_test(
+    NAME engine_ui_unit
+    COMMAND $<TARGET_FILE:test_engine_ui>
+)
+
 set(OSAKA_ORIG_DATA_DIR "${CMAKE_SOURCE_DIR}/Osaka Simulator FINAL")
 if(EXISTS "${OSAKA_ORIG_DATA_DIR}/model/model00.bin")
     add_test(
@@ -109,6 +126,11 @@ if(EXISTS "${OSAKA_ORIG_DATA_DIR}/model/model00.bin")
     add_test(
         NAME audio_validate_all_25_wavs
         COMMAND $<TARGET_FILE:test_audio> --data-dir "${OSAKA_ORIG_DATA_DIR}"
+    )
+
+    add_test(
+        NAME engine_ui_validate_cloth_camera_ui
+        COMMAND $<TARGET_FILE:test_engine_ui> --data-dir "${OSAKA_ORIG_DATA_DIR}"
     )
 
     if(TARGET sound_test)
