@@ -99,6 +99,25 @@ add_test(
     COMMAND $<TARGET_FILE:test_engine_ui>
 )
 
+add_executable(test_game
+    test_game.cpp
+)
+
+target_link_libraries(test_game
+    PRIVATE
+        osaka_audio
+        osaka_engine
+        osaka_game
+        osaka_platform
+        osaka_render
+        osaka_warnings
+)
+
+add_test(
+    NAME game_unit
+    COMMAND $<TARGET_FILE:test_game>
+)
+
 set(OSAKA_ORIG_DATA_DIR "${CMAKE_SOURCE_DIR}/Osaka Simulator FINAL")
 if(EXISTS "${OSAKA_ORIG_DATA_DIR}/model/model00.bin")
     add_test(
@@ -131,6 +150,13 @@ if(EXISTS "${OSAKA_ORIG_DATA_DIR}/model/model00.bin")
     add_test(
         NAME engine_ui_validate_cloth_camera_ui
         COMMAND $<TARGET_FILE:test_engine_ui> --data-dir "${OSAKA_ORIG_DATA_DIR}"
+    )
+
+    add_test(
+        NAME game_validate_full_loop
+        COMMAND $<TARGET_FILE:test_game>
+            --data-dir "${OSAKA_ORIG_DATA_DIR}"
+            --tmp-dir "${CMAKE_BINARY_DIR}/test_game_tmp"
     )
 
     if(TARGET sound_test)
