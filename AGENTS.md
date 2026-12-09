@@ -61,6 +61,7 @@ O banco do Ghidra conectado a `tsu_han.exe` (ImageBase fixo `0x00400000`) é a f
   - Tratar nomes de arquivos internos de forma case-insensitive e normalizar separadores `/` e `\` (os assets originais misturam `.tga` e `.TGA`).
   - Lidar explicitamente com texto **Shift-JIS (CP932)** em `tsu_han.cfg` e strings originais.
 - **Validação incremental**: cada fase do `docs/ROADMAP.md` só é considerada concluída quando seu entregável compila sem erros e passa nos critérios de validação definidos.
+- **Navegação do código reconstruído (`codebase-memory-mcp`)**: utilize o grafo do `codebase-memory-mcp` (indexando apenas `src/`, `tools/`, `tests/` e `docs/`, mantendo `Osaka Simulator FINAL/`, `analysis/` e `build/` ignorados) para consultar símbolos, traçar chamadas e preservar consistência arquitetural à medida que a base C++ cresce. Reindexe após adições relevantes de módulos.
 
 ---
 
