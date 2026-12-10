@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(OsakaSimulatorRecomp
-    VERSION 0.1.0
+    VERSION 1.0.0
     DESCRIPTION "Native Linux/Windows port of Osaka Simulator (tsu_han.exe)"
     LANGUAGES C CXX
 )
@@ -13,6 +13,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(OSAKA_BUILD_TOOLS "Build auxiliary inspection/extraction tools" ON)
 option(OSAKA_BUILD_TESTS "Build automated tests" ON)
+option(OSAKA_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 
 find_package(SDL2 REQUIRED)
 find_package(OpenGL REQUIRED)
@@ -22,6 +23,10 @@ if(MSVC)
     target_compile_options(osaka_warnings INTERFACE /W4 /permissive-)
 else()
     target_compile_options(osaka_warnings INTERFACE -Wall -Wextra -Wpedantic)
+    if(OSAKA_ENABLE_SANITIZERS)
+        target_compile_options(osaka_warnings INTERFACE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(osaka_warnings INTERFACE -fsanitize=address,undefined)
+    endif()
 endif()
 
 add_library(osaka_assets STATIC
@@ -231,3 +236,26 @@ if(OSAKA_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()
+
+# Portable packaging (never bundles proprietary assets from "Osaka Simulator FINAL/").
+include(GNUInstallDirs)
+install(TARGETS osaka-sim
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+install(FILES README.md
+    DESTINATION .
+)
+install(DIRECTORY docs
+    DESTINATION .
+)
+
+set(CPACK_PACKAGE_NAME "OsakaSimulatorRecomp")
+set(CPACK_PACKAGE_VENDOR "OsakaSimulatorRecomp")
+set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Native Linux/Windows port of Osaka Simulator (bring your own original game assets)")
+if(WIN32)
+    set(CPACK_GENERATOR "ZIP")
+else()
+    set(CPACK_GENERATOR "TGZ")
+endif()
+include(CPack)
