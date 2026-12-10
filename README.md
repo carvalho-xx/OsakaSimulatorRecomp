@@ -107,7 +107,6 @@ Coloque (ou aponte via `--data-dir`) sua cópia original de `Osaka Simulator FIN
 ## Controles
 
 ### Gameplay Normal
-- **Botão esquerdo na Osaka:** reação + mudança de expressão + `+100` ienes.
 - **Botão esquerdo na tela da `TSU_HANTV`:** compra o item anunciado, gira o `MoneyDial`, desbloqueia/equipa o item e salva `tsu_han.dat`.
 - **Botão direito** (ou **`M`**): abre/fecha o menu 3D **`CONFIGMENU`**.
 - **Arrastar na borda do Clipper:** move a janela redonda.
@@ -117,7 +116,7 @@ Coloque (ou aponte via `--data-dir`) sua cópia original de `Osaka Simulator FIN
 - **`ESC`:** fecha menu, pula encerramento ou sai salvando o progresso.
 
 ### Modo Debug (`F3` ou `--debug`)
-- **`T`** abre/fecha transmissão da `TSU_HANTV` | **`O`** troca roupa | **`A`** troca acessório | **`N`** próxima rotina | **`D`** alterna Dia/Entardecer/Noite | **`E`** inicia/para encerramento.
+- **`T`** abre/fecha transmissão da `TSU_HANTV` | **`O`** troca roupa | **`A`** troca acessório | **`N`** caminha para próxima rotina | **`F`** troca expressão facial | **`Y`** `+5000` ienes | **`D`** alterna Dia/Entardecer/Noite | **`E`** inicia/para encerramento.
 
 ---
 

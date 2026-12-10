@@ -243,7 +243,7 @@ bool build_english_config_texture(const osaka::render::RgbaImage& src_jp_config,
     // Left lower card: clean controls reference.
     c.draw_rounded_box(10, 134, 246, 218, 8, kHintBg, kHintBorder, 1);
     c.draw_text(20, 142, "CONTROLS", 1, kTextDark);
-    c.draw_text(20, 156, "L-CLICK : OSAKA / BUY TV", 1, kTextMuted);
+    c.draw_text(20, 156, "L-CLICK : BUY TV / CAM", 1, kTextMuted);
     c.draw_text(20, 170, "R-CLICK : CONFIG MENU", 1, kTextMuted);
     c.draw_text(20, 184, "1/2/3   : WINDOW SIZE", 1, kTextMuted);
     c.draw_text(20, 198, "F11 FULLSCREEN  F3 DEBUG", 1, kTextMuted);
