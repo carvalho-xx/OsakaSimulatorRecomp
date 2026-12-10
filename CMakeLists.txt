@@ -157,6 +157,7 @@ target_link_libraries(osaka_engine
 add_library(osaka_ui STATIC
     src/ui/bitmap_font.cpp
     src/ui/config_menu.cpp
+    src/ui/config_menu_en.cpp
     src/ui/screen_saver.cpp
 )
 

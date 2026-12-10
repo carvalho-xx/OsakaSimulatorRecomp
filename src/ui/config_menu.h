@@ -10,9 +10,11 @@
 #include "platform/config.h"
 #include "render/gl_loader.h"
 #include "render/hg_renderer.h"
+#include "ui/config_menu_en.h"
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace osaka::ui {
 
@@ -46,7 +48,12 @@ public:
     // Loads model02/CONFIGMENU.hgm and extracts exact button hitboxes from its transform nodes.
     bool init(const osaka::assets::BinArchive& model02, std::string* error_out = nullptr);
 
-    void upload_gpu(const osaka::gl::Functions& gl);
+    void set_language(UiLanguage lang) { language_ = lang; }
+    UiLanguage language() const { return language_; }
+
+    void upload_gpu(const osaka::gl::Functions& gl,
+                    osaka::render::HgRenderer* renderer = nullptr,
+                    const std::vector<osaka::assets::BinArchive>* texture_archives = nullptr);
     void reset_gpu_handles();
     void destroy_gpu(const osaka::gl::Functions& gl);
 
@@ -124,6 +131,7 @@ private:
 
     osaka::render::HgSceneState scene_;
     osaka::render::HgGpuModel gpu_;
+    UiLanguage language_ = UiLanguage::English;
     bool open_ = false;
     ConfirmDialog dialog_ = ConfirmDialog::None;
     int32_t display_money_ = 0;

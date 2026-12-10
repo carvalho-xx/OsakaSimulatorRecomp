@@ -125,6 +125,13 @@ public:
     // Resolves a texture filename/key (case-insensitive via BinArchive::normalize_key).
     // Falls back to the 1x1 white texture when missing or "__NOTEX__".
     GpuTexture get_or_load(const osaka::gl::Functions& gl, std::string_view filename_or_key);
+    // Uploads or replaces an in-memory RGBA texture under a logical key (e.g. "config_en").
+    GpuTexture register_rgba(const osaka::gl::Functions& gl,
+                             std::string_view key_name,
+                             uint32_t width,
+                             uint32_t height,
+                             const uint8_t* rgba,
+                             bool has_alpha);
     GpuTexture white_texture() const { return white_tex_; }
 
 private:
@@ -183,6 +190,14 @@ public:
                     bool wireframe = false,
                     const HgSceneState* skeleton_override = nullptr,
                     bool force_double_sided = false);
+
+    // Uploads an in-memory RGBA texture into the renderer's texture cache.
+    void register_rgba_texture(const osaka::gl::Functions& gl,
+                               std::string_view key_name,
+                               uint32_t width,
+                               uint32_t height,
+                               const uint8_t* rgba,
+                               bool has_alpha);
 
 private:
     HgShaderProgram shader_;

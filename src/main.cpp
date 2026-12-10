@@ -52,6 +52,7 @@ void print_usage(const char* argv0) {
         "  --window-mode <0..2>       Override WindowMode (0=Window&Clip, 1=Window, 2=Fullscreen)\n"
         "  --routine <id>             Start with a specific Osaka routine (e.g. chair, chairRide, kotatsu)\n"
         "  --time <day|evening|night> Override room time of day\n"
+        "  --lang <en|jp>             Config menu language (default: en)\n"
         "  --debug                    Enable debug HUD overlay and developer hotkeys (also toggle with F3)\n"
         "  --no-audio                 Use Null audio backend\n"
         "  --smoke-test               Render 1 frame and exit without saving\n"
@@ -79,6 +80,7 @@ int main(int argc, char* argv[]) {
     fs::path save_dir = "build/user_save";
     std::string initial_routine;
     std::string override_time;
+    osaka::ui::UiLanguage ui_lang = osaka::ui::UiLanguage::English;
     int override_window_config = -1;
     int override_window_mode = -1;
     bool debug_mode = false;
@@ -108,6 +110,16 @@ int main(int argc, char* argv[]) {
             initial_routine = argv[++i];
         } else if (std::strcmp(argv[i], "--time") == 0 && i + 1 < argc) {
             override_time = argv[++i];
+        } else if (std::strcmp(argv[i], "--lang") == 0 && i + 1 < argc) {
+            const char* lv = argv[++i];
+            if (std::strcmp(lv, "jp") == 0 || std::strcmp(lv, "ja") == 0) {
+                ui_lang = osaka::ui::UiLanguage::Japanese;
+            } else if (std::strcmp(lv, "en") == 0) {
+                ui_lang = osaka::ui::UiLanguage::English;
+            } else {
+                std::fprintf(stderr, "Invalid --lang value: %s (expected en or jp)\n", lv);
+                return 1;
+            }
         } else if (std::strcmp(argv[i], "--window-config") == 0 && i + 1 < argc) {
             override_window_config = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--window-mode") == 0 && i + 1 < argc) {
@@ -235,6 +247,7 @@ int main(int argc, char* argv[]) {
     }
 
     osaka::ui::ConfigMenuController config_menu;
+    config_menu.set_language(ui_lang);
     config_menu.init(model02, nullptr);
     config_menu.set_status(session.inventory().money(), session.inventory().collection_ratio());
 
@@ -306,7 +319,7 @@ int main(int argc, char* argv[]) {
         session.inventory().apply_equipment_visuals(
             session.osaka().scene_state(), &osaka_gpu, session.osaka().face_index());
         room_props.upload_gpu(gl);
-        config_menu.upload_gpu(gl);
+        config_menu.upload_gpu(gl, &renderer, &texture_archives);
         session.shop().upload_gpu(gl);
         endroll_gpu.upload(gl, session.ending().endroll_scene());
         smoke_gpu.upload(gl, session.ending().smoke_scene());

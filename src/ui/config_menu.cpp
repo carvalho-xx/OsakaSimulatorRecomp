@@ -2,6 +2,7 @@
 
 #include "hg/hg_loader.h"
 #include "render/math3d.h"
+#include "render/tga_loader.h"
 
 #include <algorithm>
 #include <cmath>
@@ -100,10 +101,32 @@ void ConfigMenuController::extract_node_hitboxes() {
     init_ok_rect_ = rect_from_node(scene_, "InitializeokOFF", 24.0f, 11.0f);
 }
 
-void ConfigMenuController::upload_gpu(const osaka::gl::Functions& gl) {
+void ConfigMenuController::upload_gpu(
+    const osaka::gl::Functions& gl,
+    osaka::render::HgRenderer* renderer,
+    const std::vector<osaka::assets::BinArchive>* texture_archives) {
     gpu_.reset_gpu_handles();
+    gpu_.clear_texture_overrides();
     if (!scene_.nodes().empty()) {
         gpu_.upload(gl, scene_);
+    }
+
+    if (language_ == UiLanguage::English && renderer != nullptr && texture_archives != nullptr) {
+        const std::string key = osaka::assets::normalize_key("config.tga");
+        for (const auto& arch : *texture_archives) {
+            const auto bytes = arch.find(key);
+            if (!bytes.empty()) {
+                osaka::render::RgbaImage jp_img;
+                osaka::render::RgbaImage en_img;
+                if (osaka::render::decode_tga(bytes, jp_img, nullptr) &&
+                    build_english_config_texture(jp_img, en_img)) {
+                    renderer->register_rgba_texture(
+                        gl, "config_en", en_img.width, en_img.height, en_img.pixels.data(), true);
+                    gpu_.set_texture_override("config", "config_en");
+                }
+                break;
+            }
+        }
     }
 }
 

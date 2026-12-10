@@ -476,6 +476,29 @@ TextureCache::GpuTexture TextureCache::get_or_load(const osaka::gl::Functions& g
     return white_tex_;
 }
 
+TextureCache::GpuTexture TextureCache::register_rgba(const osaka::gl::Functions& gl,
+                                                     std::string_view key_name,
+                                                     uint32_t width,
+                                                     uint32_t height,
+                                                     const uint8_t* rgba,
+                                                     bool has_alpha) {
+    if (rgba == nullptr || width == 0u || height == 0u) {
+        return white_tex_;
+    }
+    const std::string key = osaka::assets::normalize_key(key_name);
+    const auto it = cache_.find(key);
+    if (it != cache_.end() && it->second.id != 0u && it->second.id != white_tex_.id) {
+        glDeleteTextures(1, &it->second.id);
+    }
+    GpuTexture gt;
+    gt.id = upload_rgba_texture(gl, width, height, rgba);
+    gt.width = width;
+    gt.height = height;
+    gt.has_alpha = has_alpha;
+    cache_[key] = gt;
+    return gt;
+}
+
 // --- HgGpuModel ---
 
 bool HgGpuModel::upload(const osaka::gl::Functions& gl, const HgSceneState& state) {
@@ -644,6 +667,15 @@ void HgRenderer::destroy(const osaka::gl::Functions& gl) {
 void HgRenderer::reset_gpu_handles() {
     textures_.reset_handles();
     shader_.reset_handles();
+}
+
+void HgRenderer::register_rgba_texture(const osaka::gl::Functions& gl,
+                                       std::string_view key_name,
+                                       uint32_t width,
+                                       uint32_t height,
+                                       const uint8_t* rgba,
+                                       bool has_alpha) {
+    textures_.register_rgba(gl, key_name, width, height, rgba, has_alpha);
 }
 
 void HgRenderer::draw_scene(const osaka::gl::Functions& gl,

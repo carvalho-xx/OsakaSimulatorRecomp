@@ -260,6 +260,31 @@ void test_font_and_ui_unit() {
     if (std::fabs(ux) > 1e-4f || std::fabs(uy) > 1e-4f) {
         fail("ConfigMenuController::screen_to_ui center did not map to (0, 0)");
     }
+
+    // Procedural English ConfigMenu texture generator unit test.
+    osaka::render::RgbaImage src_cfg;
+    src_cfg.width = 512u;
+    src_cfg.height = 512u;
+    src_cfg.has_alpha_channel = true;
+    src_cfg.pixels.assign(512u * 512u * 4u, 0x33u);
+    // Mark a sentinel pixel inside the preserved star icon (x=15, y=335) and digit '0' (x=8, y=504).
+    const size_t star_off = (335u * 512u + 15u) * 4u;
+    const size_t dig_off = (504u * 512u + 8u) * 4u;
+    src_cfg.pixels[star_off] = 0xAAu;
+    src_cfg.pixels[dig_off] = 0xBBu;
+
+    osaka::render::RgbaImage en_cfg;
+    if (!osaka::ui::build_english_config_texture(src_cfg, en_cfg) ||
+        en_cfg.width != 512u || en_cfg.height != 512u) {
+        fail("build_english_config_texture failed on valid 512x512 RGBA input");
+    } else {
+        if (en_cfg.pixels[star_off] != 0xAAu || en_cfg.pixels[dig_off] != 0xBBu) {
+            fail("build_english_config_texture overwrote preserved star/digit regions");
+        }
+        if (en_cfg.pixels == src_cfg.pixels) {
+            fail("build_english_config_texture produced unchanged pixels");
+        }
+    }
 }
 
 void test_real_cloth_font_and_ui_assets(const fs::path& data_dir) {
