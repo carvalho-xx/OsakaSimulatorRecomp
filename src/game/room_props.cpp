@@ -32,6 +32,10 @@ constexpr const char* kOutfitModelKeys[] = {
     "TIGHTSKIRT",
 };
 
+bool is_broken_debris_node(std::string_view name) {
+    return name == "TVbroken" || name == "hahen" || name.rfind("hahen", 0) == 0;
+}
+
 void compute_scene_bounds(const osaka::render::HgSceneState& scene,
                           osaka::render::Vec3& out_center,
                           float& out_radius) {
@@ -43,15 +47,46 @@ void compute_scene_bounds(const osaka::render::HgSceneState& scene,
     float max_z = std::numeric_limits<float>::lowest();
     bool any = false;
 
-    for (const auto& g : scene.file().geometries) {
-        for (const auto& v : g.vertices) {
-            min_x = std::min(min_x, v.pos[0]);
-            min_y = std::min(min_y, v.pos[1]);
-            min_z = std::min(min_z, v.pos[2]);
-            max_x = std::max(max_x, v.pos[0]);
-            max_y = std::max(max_y, v.pos[1]);
-            max_z = std::max(max_z, v.pos[2]);
-            any = true;
+    // Compute bounds in rest-pose WORLD space so <item>Init room offsets (e.g. chairInit=(-274.5,0,-44.5))
+    // are accurately centered before scaling inside TsuHanTV_RenderItemPreview (VA 0x00426090).
+    // Include handheld props whose root transform defaults to rest_visible=0 (skipping TVbroken debris).
+    for (const auto& node : scene.nodes()) {
+        if (node.mesh_index < 0 || is_broken_debris_node(node.name)) {
+            continue;
+        }
+        bool under_debris = false;
+        for (int p = node.parent_index; p >= 0;
+             p = scene.nodes()[static_cast<size_t>(p)].parent_index) {
+            if (is_broken_debris_node(scene.nodes()[static_cast<size_t>(p)].name)) {
+                under_debris = true;
+                break;
+            }
+        }
+        if (under_debris) {
+            continue;
+        }
+        const auto& mesh = scene.file().meshes[static_cast<size_t>(node.mesh_index)];
+        const auto& w = node.world;
+        for (const auto& sub : mesh.submeshes) {
+            const int gi = scene.find_geometry(sub.geometry_name);
+            if (gi < 0) {
+                continue;
+            }
+            for (const auto& v : scene.file().geometries[static_cast<size_t>(gi)].vertices) {
+                const float wx = v.pos[0] * w.m[0][0] + v.pos[1] * w.m[1][0] +
+                                 v.pos[2] * w.m[2][0] + w.m[3][0];
+                const float wy = v.pos[0] * w.m[0][1] + v.pos[1] * w.m[1][1] +
+                                 v.pos[2] * w.m[2][1] + w.m[3][1];
+                const float wz = v.pos[0] * w.m[0][2] + v.pos[1] * w.m[1][2] +
+                                 v.pos[2] * w.m[2][2] + w.m[3][2];
+                min_x = std::min(min_x, wx);
+                min_y = std::min(min_y, wy);
+                min_z = std::min(min_z, wz);
+                max_x = std::max(max_x, wx);
+                max_y = std::max(max_y, wy);
+                max_z = std::max(max_z, wz);
+                any = true;
+            }
         }
     }
     if (!any) {
@@ -63,10 +98,25 @@ void compute_scene_bounds(const osaka::render::HgSceneState& scene,
     const float dx = max_x - min_x;
     const float dy = max_y - min_y;
     const float dz = max_z - min_z;
-    out_radius = std::max(10.0f, 0.5f * std::sqrt(dx * dx + dy * dy + dz * dz));
+    out_radius = std::max(1.0f, 0.5f * std::sqrt(dx * dx + dy * dy + dz * dz));
 }
 
 } // namespace
+
+void PropAsset::build_preview_scene(osaka::render::HgSceneState& out_scene,
+                                    const osaka::render::Mat4& preview_mat) const {
+    out_scene = scene;
+    out_scene.clear_visible_overrides();
+    out_scene.reset_to_rest_pose();
+    for (const auto& n : out_scene.nodes()) {
+        if (is_broken_debris_node(n.name)) {
+            out_scene.set_node_visible_override(n.name, false);
+        } else {
+            out_scene.set_node_visible_override(n.name, true);
+        }
+    }
+    out_scene.update_world_matrices(preview_mat);
+}
 
 bool RoomPropsManager::init(const osaka::assets::BinArchive& model00,
                             const osaka::assets::BinArchive& model04,

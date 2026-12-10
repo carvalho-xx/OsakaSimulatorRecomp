@@ -26,6 +26,11 @@ struct PropAsset {
     osaka::render::HgGpuModel gpu;
     osaka::render::Vec3 bound_center{0.0f, 0.0f, 0.0f};
     float bound_radius = 50.0f;
+
+    // Populates a non-destructive preview HgSceneState with handheld root visibility forced ON
+    // (keeping broken TV debris hidden) and world matrices updated to preview_mat.
+    void build_preview_scene(osaka::render::HgSceneState& out_scene,
+                             const osaka::render::Mat4& preview_mat) const;
 };
 
 struct OutfitMeshAsset {

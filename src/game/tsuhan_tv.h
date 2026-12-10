@@ -77,13 +77,24 @@ public:
                              int viewport_w,
                              int viewport_h) const;
 
+    // Projection & transform helpers exposed for deterministic NDC frustum verification in CTest.
+    static osaka::render::Mat4 compute_ui_view_proj(int viewport_w, int viewport_h);
+    static osaka::render::Mat4 compute_tv_root_matrix(int viewport_w, int viewport_h);
+    static osaka::render::Mat4 compute_item_preview_matrix(const osaka::render::Vec3& bound_center,
+                                                           float bound_radius,
+                                                           float spin_rad,
+                                                           int viewport_w,
+                                                           int viewport_h);
+
     // Renders the full 3D TSU_HANTV overlay in cameraIndi orthographic projection:
     // TVAnimateTexture screen backdrop, TSU_HANTV frame + Chiyo-chichi + itemNamePlate +
-    // clothSpriteImage (for outfits) OR rotating 3D prop preview (for RoomItems),
+    // clothSpriteImage (for outfits) OR rotating 3D prop/accessory preview,
     // and 8 rotating MoneyDial digit drums.
     void draw(const osaka::gl::Functions& gl,
               osaka::render::HgRenderer& renderer,
               const RoomPropsManager* props,
+              const osaka::render::HgSceneState* osaka_scene,
+              const osaka::render::HgGpuModel* osaka_gpu,
               int viewport_w,
               int viewport_h);
 

@@ -244,6 +244,7 @@ size_t HgSceneState::apply_animation(const osaka::hg::HgFile& anim_file, float t
             node.cur_s[2] = curve->evaluate(eval_t);
             break;
         case 9:
+        case 13:
             node.cur_visible = (curve->evaluate(eval_t) >= 0.5f);
             break;
         default:

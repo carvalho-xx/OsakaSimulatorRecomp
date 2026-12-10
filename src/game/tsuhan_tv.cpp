@@ -395,39 +395,81 @@ bool TsuHanTVController::hit_test_buy_button(float screen_x,
     return local_x >= -32000.0f && local_x < 0.0f && local_y >= 0.0f && local_y < 24000.0f;
 }
 
+osaka::render::Mat4 TsuHanTVController::compute_ui_view_proj(int viewport_w, int viewport_h) {
+    const float w = static_cast<float>(std::max(1, viewport_w));
+    const float h = static_cast<float>(std::max(1, viewport_h));
+    return osaka::render::mat4_ortho_ui_gl(w * 100.0f, h * 100.0f);
+}
+
+osaka::render::Mat4 TsuHanTVController::compute_tv_root_matrix(int viewport_w, int viewport_h) {
+    float tv_x = 0.0f;
+    float tv_y = 0.0f;
+    float tv_scale = 1.0f;
+    compute_tv_layout(viewport_w, viewport_h, tv_x, tv_y, tv_scale);
+    const float tv_t[3] = {tv_x, tv_y, 0.0f};
+    const float tv_r[3] = {0.0f, 0.0f, 0.0f};
+    const float tv_s[3] = {tv_scale, tv_scale, tv_scale};
+    return osaka::render::mat4_hg_trs(tv_t, tv_r, tv_s);
+}
+
+osaka::render::Mat4 TsuHanTVController::compute_item_preview_matrix(
+    const osaka::render::Vec3& bound_center,
+    float bound_radius,
+    float spin_rad,
+    int viewport_w,
+    int viewport_h) {
+    float tv_x = 0.0f;
+    float tv_y = 0.0f;
+    float tv_scale = 1.0f;
+    compute_tv_layout(viewport_w, viewport_h, tv_x, tv_y, tv_scale);
+
+    // Matches TsuHanTV_RenderItemPreview (VA 0x00426090):
+    // Center in world space, scale to fit 6500 units, spin around Y + 30 deg X tilt,
+    // and place in the right-hand TV showcase window at (tv_x - 10500, tv_y + 14000, +15000).
+    const float fit_scale = (6500.0f / std::max(1.0f, bound_radius)) * tv_scale;
+    const auto center_shift =
+        osaka::render::mat4_translate(-bound_center.x, -bound_center.y, -bound_center.z);
+    const auto scale_m = osaka::render::mat4_scale(fit_scale, fit_scale, fit_scale);
+    const auto rot_y = osaka::render::mat4_rot_y_lh(spin_rad);
+    const auto rot_x = osaka::render::mat4_rot_x_lh(kPreviewTiltX);
+    const auto place_m = osaka::render::mat4_translate(
+        tv_x - 10500.0f * tv_scale, tv_y + 14000.0f * tv_scale, 15000.0f);
+    return osaka::render::mat4_mul(
+        osaka::render::mat4_mul(osaka::render::mat4_mul(center_shift, scale_m),
+                                osaka::render::mat4_mul(rot_y, rot_x)),
+        place_m);
+}
+
 void TsuHanTVController::draw(const osaka::gl::Functions& gl,
                               osaka::render::HgRenderer& renderer,
                               const RoomPropsManager* props,
+                              const osaka::render::HgSceneState* osaka_scene,
+                              const osaka::render::HgGpuModel* osaka_gpu,
                               int viewport_w,
                               int viewport_h) {
     if (!is_active() || !has_scene_ || gpu_.geometries().empty()) {
         return;
     }
 
-    const float w = static_cast<float>(std::max(1, viewport_w));
-    const float h = static_cast<float>(std::max(1, viewport_h));
     float tv_x = 0.0f;
     float tv_y = 0.0f;
     float tv_scale = 1.0f;
     compute_tv_layout(viewport_w, viewport_h, tv_x, tv_y, tv_scale);
 
-    const auto ui_vp = osaka::render::mat4_ortho_ui_gl(w * 100.0f, h * 100.0f);
+    const auto ui_vp = compute_ui_view_proj(viewport_w, viewport_h);
+    const auto tv_root_mat = compute_tv_root_matrix(viewport_w, viewport_h);
 
     osaka::render::LightParams ui_light;
     ui_light.mode = osaka::render::LightMode::Directional;
     ui_light.direction = {0.35f, 0.5f, 0.8f};
-    ui_light.ambient = {0.55f, 0.55f, 0.55f};
-    ui_light.diffuse = {0.65f, 0.65f, 0.65f};
+    ui_light.ambient = {0.60f, 0.60f, 0.60f};
+    ui_light.diffuse = {0.60f, 0.60f, 0.60f};
 
-    const float tv_t[3] = {tv_x, tv_y, 0.0f};
     const float tv_r[3] = {0.0f, 0.0f, 0.0f};
     const float tv_s[3] = {tv_scale, tv_scale, tv_scale};
-    const auto tv_root_mat = osaka::render::mat4_hg_trs(tv_t, tv_r, tv_s);
 
-    // Clear depth so the 3D TV overlay always renders cleanly on top of the 3D room.
+    // Pass 1: Animated TV backdrop planes (TVANIMATETEXTURE.hgm: shopping_table/arrows/bubble).
     glClear(GL_DEPTH_BUFFER_BIT);
-
-    // 1. Animated TV backdrop planes (TVANIMATETEXTURE.hgm: shopping_table/arrows/bubble).
     if (has_tv_tex_ && !tv_tex_gpu_.geometries().empty()) {
         const float bg_t[3] = {tv_x, tv_y, -2000.0f};
         const auto bg_mat = osaka::render::mat4_hg_trs(bg_t, tv_r, tv_s);
@@ -435,34 +477,102 @@ void TsuHanTVController::draw(const osaka::gl::Functions& gl,
         renderer.draw_scene(gl, tv_tex_scene_, tv_tex_gpu_, ui_vp, ui_light, false, nullptr, true);
     }
 
-    // 2. Main TSU_HANTV model (Chiyo-chichi presenter, TV frame, MoneyBox, itemNamePlate, clothSprite).
+    // Pass 2: Main TSU_HANTV overlay (Chiyo-chichi, TV frame, MoneyBox, itemNamePlate, clothSprite).
+    // Clear depth after TVANIMATETEXTURE so itemNamePlate (+400) and clothSpriteImage (+600)
+    // always composite cleanly above the TV screen backdrop.
+    glClear(GL_DEPTH_BUFFER_BIT);
     scene_.update_world_matrices(tv_root_mat);
     renderer.draw_scene(gl, scene_, gpu_, ui_vp, ui_light, false, nullptr, true);
 
-    // 3. Rotating 3D RoomItem model showcase (FUN_00426090: offset (-11300, +14000, +10000), scale 7000/r).
+    // Pass 3: Rotating 3D showcase preview (RoomItem prop OR OSAKA.hgm Accessory) + 8 MoneyDials.
+    glClear(GL_DEPTH_BUFFER_BIT);
     if (props != nullptr && current_offer_ != nullptr &&
         current_offer_->category == ItemCategory::RoomItem) {
         const PropAsset* prop = props->find_prop(current_offer_->id);
         if (prop != nullptr && !prop->gpu.geometries().empty()) {
-            const float fit_scale = (7000.0f / std::max(10.0f, prop->bound_radius)) * tv_scale;
-            const auto center_shift = osaka::render::mat4_translate(
-                -prop->bound_center.x, -prop->bound_center.y, -prop->bound_center.z);
-            const auto rot_y = osaka::render::mat4_rot_y_lh(preview_spin_rad_);
-            const auto rot_x = osaka::render::mat4_rot_x_lh(kPreviewTiltX);
-            const auto scale_m = osaka::render::mat4_scale(fit_scale, fit_scale, fit_scale);
-            const auto place_m = osaka::render::mat4_translate(
-                tv_x - 11300.0f * tv_scale, tv_y + 14000.0f * tv_scale, 10000.0f);
-            const auto preview_mat = osaka::render::mat4_mul(
-                osaka::render::mat4_mul(osaka::render::mat4_mul(center_shift, scale_m),
-                                        osaka::render::mat4_mul(rot_y, rot_x)),
-                place_m);
+            const auto preview_mat = compute_item_preview_matrix(
+                prop->bound_center, prop->bound_radius, preview_spin_rad_, viewport_w, viewport_h);
 
-            // Render a non-destructive copy of the rest-pose scene at preview_mat.
-            osaka::render::HgSceneState preview_scene = prop->scene;
-            preview_scene.reset_to_rest_pose();
-            preview_scene.update_world_matrices(preview_mat);
+            osaka::render::HgSceneState preview_scene;
+            prop->build_preview_scene(preview_scene, preview_mat);
             renderer.draw_scene(
                 gl, preview_scene, prop->gpu, ui_vp, ui_light, false, nullptr, true);
+        }
+    } else if (osaka_scene != nullptr && osaka_gpu != nullptr && current_offer_ != nullptr &&
+               current_offer_->category == ItemCategory::Accessory &&
+               current_offer_->accessory_node != nullptr) {
+        const int target_idx = osaka_scene->find_node(current_offer_->accessory_node);
+        if (target_idx >= 0) {
+            osaka::render::HgSceneState acce_scene = *osaka_scene;
+            acce_scene.clear_visible_overrides();
+            acce_scene.reset_to_rest_pose();
+            // Hide every node with a mesh except descendants of the offered accessory node.
+            const auto& nodes = acce_scene.nodes();
+            auto is_descendant_of = [&](int idx, int anc) -> bool {
+                int cur = idx;
+                while (cur >= 0) {
+                    if (cur == anc) {
+                        return true;
+                    }
+                    cur = nodes[static_cast<size_t>(cur)].parent_index;
+                }
+                return false;
+            };
+            // Ensure target accessory and all its ancestors are visible; hide all other meshes.
+            for (int cur = target_idx; cur >= 0; cur = nodes[static_cast<size_t>(cur)].parent_index) {
+                acce_scene.set_node_visible_override(nodes[static_cast<size_t>(cur)].name, true);
+            }
+            for (size_t i = 0; i < nodes.size(); ++i) {
+                if (nodes[i].mesh_index >= 0) {
+                    acce_scene.set_node_visible_override(
+                        nodes[i].name, is_descendant_of(static_cast<int>(i), target_idx));
+                }
+            }
+            acce_scene.update_world_matrices();
+
+            // Compute world-space bounds of the isolated accessory node.
+            float min_x = 1e9f, min_y = 1e9f, min_z = 1e9f;
+            float max_x = -1e9f, max_y = -1e9f, max_z = -1e9f;
+            bool any = false;
+            for (const auto& n : acce_scene.nodes()) {
+                if (!n.effective_visible || n.mesh_index < 0) {
+                    continue;
+                }
+                const auto& mesh = acce_scene.file().meshes[static_cast<size_t>(n.mesh_index)];
+                for (const auto& sub : mesh.submeshes) {
+                    const int gi = acce_scene.find_geometry(sub.geometry_name);
+                    if (gi < 0) continue;
+                    for (const auto& v :
+                         acce_scene.file().geometries[static_cast<size_t>(gi)].vertices) {
+                        const float wx = v.pos[0] * n.world.m[0][0] + v.pos[1] * n.world.m[1][0] +
+                                         v.pos[2] * n.world.m[2][0] + n.world.m[3][0];
+                        const float wy = v.pos[0] * n.world.m[0][1] + v.pos[1] * n.world.m[1][1] +
+                                         v.pos[2] * n.world.m[2][1] + n.world.m[3][1];
+                        const float wz = v.pos[0] * n.world.m[0][2] + v.pos[1] * n.world.m[1][2] +
+                                         v.pos[2] * n.world.m[2][2] + n.world.m[3][2];
+                        min_x = std::min(min_x, wx);
+                        min_y = std::min(min_y, wy);
+                        min_z = std::min(min_z, wz);
+                        max_x = std::max(max_x, wx);
+                        max_y = std::max(max_y, wy);
+                        max_z = std::max(max_z, wz);
+                        any = true;
+                    }
+                }
+            }
+            if (any) {
+                const osaka::render::Vec3 c{
+                    (min_x + max_x) * 0.5f, (min_y + max_y) * 0.5f, (min_z + max_z) * 0.5f};
+                const float dx = max_x - min_x;
+                const float dy = max_y - min_y;
+                const float dz = max_z - min_z;
+                const float rad = std::max(0.5f, 0.5f * std::sqrt(dx * dx + dy * dy + dz * dz));
+                const auto preview_mat = compute_item_preview_matrix(
+                    c, rad, preview_spin_rad_, viewport_w, viewport_h);
+                acce_scene.update_world_matrices(preview_mat);
+                renderer.draw_scene(
+                    gl, acce_scene, *osaka_gpu, ui_vp, ui_light, false, &acce_scene, true);
+            }
         }
     }
 

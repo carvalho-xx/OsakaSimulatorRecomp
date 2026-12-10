@@ -409,14 +409,28 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // Right-click opens/closes real 3D CONFIGMENU.hgm panel (matches original UX).
-        if (!session.ending().is_active() &&
-            !config_menu.is_open() &&
-            input.mouse_pressed(osaka::platform::MouseButton::Right)) {
-            screen_saver.notify_activity();
-            config_menu.set_status(session.inventory().money(),
-                                   session.inventory().collection_ratio());
-            config_menu.open(&audio);
+        // Right-click (or M key) opens/toggles real 3D CONFIGMENU.hgm panel.
+        // Guard against closing on the exact same frame it was opened via right-click.
+        bool menu_opened_this_frame = false;
+        if (!session.ending().is_active()) {
+            if (input.key_pressed(SDL_SCANCODE_M)) {
+                screen_saver.notify_activity();
+                if (config_menu.is_open()) {
+                    config_menu.close(&audio);
+                } else {
+                    config_menu.set_status(session.inventory().money(),
+                                           session.inventory().collection_ratio());
+                    config_menu.open(&audio);
+                    menu_opened_this_frame = true;
+                }
+            } else if (!config_menu.is_open() &&
+                       input.mouse_pressed(osaka::platform::MouseButton::Right)) {
+                screen_saver.notify_activity();
+                config_menu.set_status(session.inventory().money(),
+                                       session.inventory().collection_ratio());
+                config_menu.open(&audio);
+                menu_opened_this_frame = true;
+            }
         }
 
         // Developer-only shortcuts (active ONLY when --debug or F3 is enabled).
@@ -490,35 +504,37 @@ int main(int argc, char* argv[]) {
         float sim_dt = dt;
         if (config_menu.is_open() && !session.ending().is_active()) {
             sim_dt = 0.0f;
-            const int32_t prev_preset = cfg.window_config;
-            const int32_t prev_mode = cfg.window_mode;
-            const auto action = config_menu.handle_click(
-                mx,
-                my,
-                draw_w,
-                draw_h,
-                input.mouse_pressed(osaka::platform::MouseButton::Left),
-                input.mouse_pressed(osaka::platform::MouseButton::Right),
-                cfg,
-                &audio);
-            if (action == osaka::ui::ConfigMenuAction::RequestExit) {
-                running = false;
-            } else if (action == osaka::ui::ConfigMenuAction::RequestClearSave) {
-                session.inventory().reset_new_game();
-                session.inventory().apply_equipment_visuals(
-                    session.osaka().scene_state(), &osaka_gpu, session.osaka().face_index());
-                config_menu.set_status(session.inventory().money(),
-                                       session.inventory().collection_ratio());
-                if (!smoke_test) {
-                    session.save_progress(data_dir, save_dir, &camera, nullptr);
-                }
-                cfg.clear_mode = 0;
-            } else if (action == osaka::ui::ConfigMenuAction::ConfigChanged) {
-                camera.set_mode(cfg.camera_mode ? osaka::engine::CameraMode::Auto
-                                                : osaka::engine::CameraMode::Manual);
-                audio.set_enabled(cfg.sound_mode != 0);
-                if (cfg.window_config != prev_preset || cfg.window_mode != prev_mode) {
-                    apply_window_reconfig();
+            if (!menu_opened_this_frame) {
+                const int32_t prev_preset = cfg.window_config;
+                const int32_t prev_mode = cfg.window_mode;
+                const auto action = config_menu.handle_click(
+                    mx,
+                    my,
+                    draw_w,
+                    draw_h,
+                    input.mouse_pressed(osaka::platform::MouseButton::Left),
+                    input.mouse_pressed(osaka::platform::MouseButton::Right),
+                    cfg,
+                    &audio);
+                if (action == osaka::ui::ConfigMenuAction::RequestExit) {
+                    running = false;
+                } else if (action == osaka::ui::ConfigMenuAction::RequestClearSave) {
+                    session.inventory().reset_new_game();
+                    session.inventory().apply_equipment_visuals(
+                        session.osaka().scene_state(), &osaka_gpu, session.osaka().face_index());
+                    config_menu.set_status(session.inventory().money(),
+                                           session.inventory().collection_ratio());
+                    if (!smoke_test) {
+                        session.save_progress(data_dir, save_dir, &camera, nullptr);
+                    }
+                    cfg.clear_mode = 0;
+                } else if (action == osaka::ui::ConfigMenuAction::ConfigChanged) {
+                    camera.set_mode(cfg.camera_mode ? osaka::engine::CameraMode::Auto
+                                                    : osaka::engine::CameraMode::Manual);
+                    audio.set_enabled(cfg.sound_mode != 0);
+                    if (cfg.window_config != prev_preset || cfg.window_mode != prev_mode) {
+                        apply_window_reconfig();
+                    }
                 }
             }
         } else if (!session.ending().is_active()) {
@@ -635,7 +651,9 @@ int main(int argc, char* argv[]) {
 
             // Render Queue 2: 3D Orthographic UI Overlays (cameraIndi VA 0x00452D30).
             if (session.shop().is_active()) {
-                session.shop().draw(gl, renderer, &room_props, draw_w, draw_h);
+                session.shop().draw(
+                    gl, renderer, &room_props, &session.osaka().scene_state(), &osaka_gpu,
+                    draw_w, draw_h);
             }
             if (config_menu.is_open()) {
                 config_menu.set_status(session.inventory().money(),
