@@ -10,7 +10,7 @@ Este repositório **não contém nem redistribui** nenhum asset protegido por di
 
 Para executar `osaka-sim`, você precisa fornecer a sua própria cópia da pasta original **`Osaka Simulator FINAL/`**:
 - O diretório dos assets originais é tratado como **estritamente somente leitura** (`--data-dir`).
-- Todo progresso de jogo (`tsu_han.dat`) é salvo separadamente em `--save-dir` (padrão: `build/user_save`), com proteção explícita que recusa gravar qualquer arquivo dentro de `--data-dir`.
+- Todo progresso (`tsu_han.dat`) e configurações alteradas (`tsu_han.cfg`) são salvos separadamente em `--save-dir` (padrão: `build/user_save`), com proteção explícita que recusa gravar qualquer arquivo dentro de `--data-dir`.
 
 ---
 
@@ -20,7 +20,7 @@ Para executar `osaka-sim`, você precisa fornecer a sua própria cópia da pasta
 - **Engine `Hg` reconstruída (`src/hg/`, `src/render/`):** parser unificado para todos os 44 `.hgm` e 185 `.hga`, skinning 2/3/4 pesos em GLSL 330 Core, iluminação Lambert direcional/pontual, interpolação de rotação SLERP em $SO(3)$ e **Anti-Aliasing MSAA 4x** com fallback automático (`4x → 2x → 0x`).
 - **Plataforma e Clipper (`src/platform/`):** janela SDL2 com presets `640×640` / `800×800` / `1200×1200` (Clipper redondo via `SDL_CreateShapedWindow` + fallback gracioso), modo janela normal (`640×480` / `800×600` / `1280×1024`), fullscreen (`F11`), arraste nativo por `SDL_SetWindowHitTest`, leitor/escritor Shift-JIS de `tsu_han.cfg` e serialização byte-a-byte compatível com `tsu_han.dat`.
 - **Áudio PCM 32 vozes (`src/audio/`):** mixer portável via SDL2 Audio (com backend `Null` para testes headless) reproduzindo os 24 SFX de `sound00.bin` e a música de encerramento `ed_mix_master.wav` de `sound01.bin`.
-- **Física, Câmera e UI 3D (`src/engine/`, `src/ui/`):** simulação de tecido *Hirahira* (Verlet + Jakobsen), câmera Auto/Manual com limites originais, raycast 3D, `ScreenSaver`, `BitmapFont` (`FONTTABLE.tga`) e painel 3D clicável `CONFIGMENU.hgm` **padronizado em inglês por padrão** (com japonês original disponível via `--lang jp`).
+- **Física, Câmera e UI 3D (`src/engine/`, `src/ui/`):** simulação de tecido *Hirahira* (Verlet + Jakobsen), câmera Auto/Manual com limites originais, raycast 3D, `ScreenSaver` (opt-in via `--screensaver`), `BitmapFont` (`FONTTABLE.tga`) e painel 3D clicável `CONFIGMENU.hgm` (pausa a simulação enquanto aberto, **padronizado em inglês por padrão**, com japonês original via `--lang jp`).
 - **Gameplay Completo (`src/game/`):** máquina de estados autônoma da Osaka (17 rotinas `Enter → Loop → Exit`), 23 móveis/objetos 3D animados no quarto, 10 malhas de roupas 3D e 35 acessórios reais em `OSAKA.hgm`, loja 3D clicável **`TSU_HANTV`** (Chiyo-chichi, `TVAnimateTexture`, preview 3D giratório de móveis/acessórios, sprites de roupa e 8 cilindros `MoneyDial`), ciclo Dia/Tarde/Noite e sequência final (`ENDROLL` + `SMOKE` + `ed_mix_master.wav`).
 
 ---
@@ -91,28 +91,33 @@ Coloque (ou aponte via `--data-dir`) sua cópia original de `Osaka Simulator FIN
 | Opção | Descrição |
 | --- | --- |
 | `--data-dir <dir>` | Diretório somente leitura dos assets originais (padrão: `Osaka Simulator FINAL`) |
-| `--save-dir <dir>` | Diretório gravável para `tsu_han.dat` fora do `--data-dir` (padrão: `build/user_save`) |
+| `--save-dir <dir>` | Diretório gravável para `tsu_han.dat` e `tsu_han.cfg` fora do `--data-dir` (padrão: `build/user_save`) |
 | `--lang <en\|jp>` | Idioma do `CONFIGMENU` 3D (`en` = inglês padrão; `jp` = textura original japonesa) |
 | `--msaa <0\|2\|4>` | Amostras de Anti-Aliasing MSAA com fallback automático (padrão: `4`) |
+| `--screensaver` | Ativa overlay de protetor de tela após 30s de inatividade (modo `.scr` original) |
+| `--debug` | Ativa overlay de debug e atalhos de desenvolvedor (também alternável via `F3`) |
 | `--window-config <0..2>` | Preset de resolução (`0`=640, `1`=800, `2`=1200/1280) |
 | `--window-mode <0..2>` | Modo de janela (`0`=Window&Clip, `1`=Window, `2`=Fullscreen) |
 | `--time <day\|evening\|night>` | Força o período do dia na sala (padrão: relógio do sistema) |
 | `--routine <id>` | Rotina inicial da Osaka (ex.: `chair`, `chairRide`, `kotatsu`, `watchTV`) |
 | `--no-audio` | Usa backend de áudio silencioso (`Null`) |
-| `--debug` | Ativa overlay de debug e atalhos de desenvolvedor (também via `F3`) |
+| `--smoke-test` | Renderiza 1 frame e encerra sem gravar save |
 | `--version` / `--help` | Exibe versão ou ajuda |
 
 ---
 
 ## Controles
 
+> **Fidelidade ao original (`tsu_han.exe`):** Osaka é um *desktop toy* totalmente autônomo — **clicar na Osaka não dispara reações nem gera dinheiro**. Dentro da sala, o botão esquerdo do mouse é usado exclusivamente para orbitar a Câmera Manual (quando ativa) ou comprar itens na tela da `TSU_HANTV`.
+
 ### Gameplay Normal
 - **Botão esquerdo na tela da `TSU_HANTV`:** compra o item anunciado, gira o `MoneyDial`, desbloqueia/equipa o item e salva `tsu_han.dat`.
-- **Botão direito** (ou **`M`**): abre/fecha o menu 3D **`CONFIGMENU`**.
-- **Arrastar na borda do Clipper:** move a janela redonda.
+- **Botão direito** (ou **`M`**): abre/fecha o menu 3D **`CONFIGMENU`** (pausa a simulação enquanto aberto).
+- **Arrastar na borda do Clipper:** move a janela redonda (quando `FixMode` está desligado).
 - **Arrastar com botão esquerdo / scroll (Câmera Manual):** orbita e aproxima/afasta a câmera.
 - **`1` / `2` / `3`:** alterna presets de tamanho (`640` / `800` / `1200`).
 - **`F11`:** alterna tela cheia.
+- **`F3`:** ativa/desativa o modo debug e overlay.
 - **`ESC`:** fecha menu, pula encerramento ou sai salvando o progresso.
 
 ### Modo Debug (`F3` ou `--debug`)
