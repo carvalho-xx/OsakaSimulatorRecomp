@@ -293,6 +293,25 @@ void test_full_loop_with_assets(const fs::path& data_dir, const fs::path& tmp_di
           "parse ROOM.hgm");
     osaka::render::HgSceneState room_scene;
     room_scene.init_from_file(std::move(room_file));
+    room_scene.update_world_matrices();
+
+    // Parity regression: verify RH camera projects original ROOM.hgm furniture left-to-right
+    // (desk on left wall < tansu dresser under window < TV stand on right wall, matching tsu_han.exe).
+    {
+        osaka::engine::RoomCamera room_cam;
+        room_cam.reset();
+        const auto rvp = room_cam.view_proj_matrix(1.0f);
+        const auto desk_b = project_scene_ndc(room_scene, rvp, "deskShape2003");
+        const auto tansu_b = project_scene_ndc(room_scene, rvp, "tansuShape");
+        const auto tv_b = project_scene_ndc(room_scene, rvp, "TvStandShape");
+        const float desk_cx = 0.5f * (desk_b.min_x + desk_b.max_x);
+        const float tansu_cx = 0.5f * (tansu_b.min_x + tansu_b.max_x);
+        const float tv_cx = 0.5f * (tv_b.min_x + tv_b.max_x);
+        check(desk_b.vertex_count > 0 && tansu_b.vertex_count > 0 && tv_b.vertex_count > 0,
+              "ROOM.hgm desk/tansu/TvStand nodes present");
+        check(desk_cx < tansu_cx && tansu_cx < tv_cx && desk_cx < 0.0f && tv_cx > 0.0f,
+              "ROOM.hgm RH projection keeps desk left, tansu center, TV right (not mirrored)");
+    }
 
     // Clean temporary save dir.
     std::error_code ec;

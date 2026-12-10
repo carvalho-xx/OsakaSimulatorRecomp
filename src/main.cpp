@@ -715,10 +715,10 @@ int main(int argc, char* argv[]) {
             glClearColor(0.02f, 0.02f, 0.04f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             // Pass 1: 3D SMOKE backdrop (+0x464 in Ending_Ctor VA 0x0041B4F0).
-            const auto end_view = osaka::render::mat4_look_at_lh(
-                {0.0f, 50.0f, -600.0f}, {0.0f, 50.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
+            const auto end_view = osaka::render::mat4_look_at_rh(
+                {0.0f, 50.0f, 600.0f}, {0.0f, 50.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
             const auto end_proj =
-                osaka::render::mat4_perspective_lh_gl(0.78539816f, aspect, 10.0f, 10000.0f);
+                osaka::render::mat4_perspective_rh_gl(0.78539816f, aspect, 10.0f, 10000.0f);
             const auto end_vp = osaka::render::mat4_mul(end_view, end_proj);
             renderer.draw_scene(
                 gl, session.ending().smoke_scene(), smoke_gpu, end_vp, light, false, nullptr, true);

@@ -291,6 +291,54 @@ inline Mat4 mat4_hg_tqs(const float t[3], Quat q, const float s[3]) {
     return mat4_mul(mat4_mul(m_s, m_r), m_t);
 }
 
+// Direct3D Right-Handed LookAt view matrix (-Z forward, +Y up, +X right).
+// Exact match to D3DX8_MatrixLookAtRH (VA 0x00478A93) used by Camera_SetLookAtAndZoom (0x00409D60).
+inline Mat4 mat4_look_at_rh(Vec3 eye, Vec3 target, Vec3 up) {
+    const Vec3 zaxis = vec3_normalize(vec3_sub(eye, target));
+    const Vec3 xaxis = vec3_normalize(vec3_cross(up, zaxis));
+    const Vec3 yaxis = vec3_cross(zaxis, xaxis);
+
+    Mat4 r{};
+    r.m[0][0] = xaxis.x;
+    r.m[1][0] = xaxis.y;
+    r.m[2][0] = xaxis.z;
+    r.m[3][0] = -vec3_dot(xaxis, eye);
+
+    r.m[0][1] = yaxis.x;
+    r.m[1][1] = yaxis.y;
+    r.m[2][1] = yaxis.z;
+    r.m[3][1] = -vec3_dot(yaxis, eye);
+
+    r.m[0][2] = zaxis.x;
+    r.m[1][2] = zaxis.y;
+    r.m[2][2] = zaxis.z;
+    r.m[3][2] = -vec3_dot(zaxis, eye);
+
+    r.m[0][3] = 0.0f;
+    r.m[1][3] = 0.0f;
+    r.m[2][3] = 0.0f;
+    r.m[3][3] = 1.0f;
+    return r;
+}
+
+// Right-Handed perspective matrix mapping view z in [-z_near, -z_far] to OpenGL NDC [-1, +1].
+// Matches D3DX8_MatrixPerspectiveFovRH (VA 0x004772CE) adapted for OpenGL depth range.
+inline Mat4 mat4_perspective_rh_gl(float fov_y_rad, float aspect, float z_near, float z_far) {
+    const float f = 1.0f / std::tan(fov_y_rad * 0.5f);
+    Mat4 r{};
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            r.m[i][j] = 0.0f;
+        }
+    }
+    r.m[0][0] = f / aspect;
+    r.m[1][1] = f;
+    r.m[2][2] = -(z_far + z_near) / (z_far - z_near);
+    r.m[2][3] = -1.0f;
+    r.m[3][2] = -(2.0f * z_far * z_near) / (z_far - z_near);
+    return r;
+}
+
 // Direct3D Left-Handed LookAt view matrix (+Z forward, +Y up, +X right).
 inline Mat4 mat4_look_at_lh(Vec3 eye, Vec3 target, Vec3 up) {
     const Vec3 zaxis = vec3_normalize(vec3_sub(target, eye));

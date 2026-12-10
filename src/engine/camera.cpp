@@ -61,10 +61,12 @@ void RoomCamera::apply_manual_input(float drag_dx, float drag_dy, float wheel_de
 
     if (drag_dx != 0.0f || drag_dy != 0.0f) {
         const auto eye = eye_position();
-        const auto forward = osaka::render::vec3_normalize(osaka::render::vec3_sub(target_, eye));
+        // Match mat4_look_at_rh (D3DX8_MatrixLookAtRH VA 0x00478A93) camera basis:
+        // zaxis points toward eye (-Z forward), right = normalize(up x zaxis), up = zaxis x right.
+        const auto zaxis = osaka::render::vec3_normalize(osaka::render::vec3_sub(eye, target_));
         const auto right = osaka::render::vec3_normalize(
-            osaka::render::vec3_cross({0.0f, 1.0f, 0.0f}, forward));
-        const auto up = osaka::render::vec3_cross(forward, right);
+            osaka::render::vec3_cross({0.0f, 1.0f, 0.0f}, zaxis));
+        const auto up = osaka::render::vec3_cross(zaxis, right);
 
         // Scale pan sensitivity proportionally to current FOV/zoom.
         const float scale = (zoom_ / 1200.0f) * 0.65f;
@@ -113,12 +115,12 @@ osaka::render::Vec3 RoomCamera::eye_position() const {
 }
 
 osaka::render::Mat4 RoomCamera::view_matrix() const {
-    return osaka::render::mat4_look_at_lh(eye_position(), target_, {0.0f, 1.0f, 0.0f});
+    return osaka::render::mat4_look_at_rh(eye_position(), target_, {0.0f, 1.0f, 0.0f});
 }
 
 osaka::render::Mat4 RoomCamera::projection_matrix(float aspect) const {
     const float safe_aspect = (aspect > 1e-4f) ? aspect : 1.0f;
-    return osaka::render::mat4_perspective_lh_gl(fov_y_radians(), safe_aspect, kNearPlane, kFarPlane);
+    return osaka::render::mat4_perspective_rh_gl(fov_y_radians(), safe_aspect, kNearPlane, kFarPlane);
 }
 
 osaka::render::Mat4 RoomCamera::view_proj_matrix(float aspect) const {

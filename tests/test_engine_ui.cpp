@@ -136,12 +136,57 @@ void test_camera_and_raycast_unit() {
         fail("RoomCamera eye position equation mismatch");
     }
 
-    // Manual pan & zoom.
+    // Manual pan & zoom (verify RH right/up pan orientation).
     cam.set_mode(CameraMode::Manual);
+    cam.set_target({0.0f, 80.0f, 0.0f});
+    cam.set_zoom(1200.0f);
+    const auto target_before = cam.target();
     const float z_before = cam.zoom();
-    cam.apply_manual_input(40.0f, -20.0f, 1.0f);
+    cam.apply_manual_input(40.0f, 0.0f, 1.0f);
     if (cam.zoom() >= z_before) {
         fail("RoomCamera manual wheel zoom-in did not decrease zoom");
+    }
+    // Dragging mouse right (dx > 0) pans target along -xaxis_rh (toward desk/left wall,
+    // so the room moves right with the cursor). From eye=(950,y,850)->(0,80,0),
+    // xaxis_rh has (+x, 0, -z), so -xaxis_rh has (-x, 0, +z).
+    if (cam.target().x >= target_before.x || cam.target().z <= target_before.z) {
+        fail("RoomCamera RH manual drag pan direction is mirrored");
+    }
+
+    // Verify RH non-mirrored screen X order (desk left < dresser center < TV right)
+    // and raycast left/right unprojection consistency.
+    cam.set_target({0.0f, 80.0f, 0.0f});
+    cam.set_zoom(1200.0f);
+    const auto room_vp = cam.view_proj_matrix(1.0f);
+    auto project_ndc_x = [&](osaka::render::Vec3 p) {
+        const float cx = p.x * room_vp.m[0][0] + p.y * room_vp.m[1][0] + p.z * room_vp.m[2][0] +
+                         room_vp.m[3][0];
+        const float cw = p.x * room_vp.m[0][3] + p.y * room_vp.m[1][3] + p.z * room_vp.m[2][3] +
+                         room_vp.m[3][3];
+        return cx / cw;
+    };
+    const float desk_x = project_ndc_x({-360.0f, 60.0f, -90.0f});
+    const float tansu_x = project_ndc_x({-159.0f, 46.0f, -161.0f});
+    const float tv_x = project_ndc_x({0.0f, 25.0f, -160.0f});
+    if (!(desk_x < 0.0f && desk_x < tansu_x && tansu_x < tv_x && tv_x > 0.0f)) {
+        fail("RoomCamera horizontal projection is mirrored (expected desk < tansu < TV)");
+    }
+
+    Ray left_ray{};
+    Ray right_ray{};
+    if (!screen_to_world_ray(160.0f, 320.0f, 640.0f, 640.0f, room_vp, left_ray) ||
+        !screen_to_world_ray(480.0f, 320.0f, 640.0f, 640.0f, room_vp, right_ray)) {
+        fail("screen_to_world_ray failed for left/right screen samples");
+    } else {
+        const auto eye_pos = cam.eye_position();
+        const auto zaxis_rh =
+            osaka::render::vec3_normalize(osaka::render::vec3_sub(eye_pos, cam.target()));
+        const auto xaxis_rh =
+            osaka::render::vec3_normalize(osaka::render::vec3_cross({0.0f, 1.0f, 0.0f}, zaxis_rh));
+        if (osaka::render::vec3_dot(left_ray.direction, xaxis_rh) >= 0.0f ||
+            osaka::render::vec3_dot(right_ray.direction, xaxis_rh) <= 0.0f) {
+            fail("screen_to_world_ray left/right rays are horizontally mirrored");
+        }
     }
 
     // Auto convergence.

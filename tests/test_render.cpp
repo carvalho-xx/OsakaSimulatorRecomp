@@ -88,6 +88,27 @@ void test_math3d_unit() {
         fail("mat4_look_at_lh failed forward +Z mapping");
     }
 
+    // Right-Handed camera/projection matching D3DX8_MatrixLookAtRH (0x00478A93)
+    // and D3DX8_MatrixPerspectiveFovRH (0x004772CE) mapped to OpenGL NDC [-1, +1].
+    const Mat4 proj_rh = mat4_perspective_rh_gl(1.0f, 1.0f, 10.0f, 100.0f);
+    auto project_z_rh = [&](float z) {
+        const float zc = z * proj_rh.m[2][2] + proj_rh.m[3][2];
+        const float wc = z * proj_rh.m[2][3] + proj_rh.m[3][3];
+        return zc / wc;
+    };
+    if (std::fabs(project_z_rh(-10.0f) - (-1.0f)) > 1e-5f ||
+        std::fabs(project_z_rh(-100.0f) - 1.0f) > 1e-5f) {
+        fail("mat4_perspective_rh_gl failed near/far NDC mapping");
+    }
+    const Mat4 view_rh =
+        mat4_look_at_rh({0.0f, 0.0f, 10.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
+    // Origin viewed from (0,0,+10) looking at origin -> view_z = -10, +X stays +X, +Y stays +Y.
+    if (std::fabs(view_rh.m[3][2] - (-10.0f)) > 1e-5f ||
+        std::fabs(view_rh.m[0][0] - 1.0f) > 1e-5f ||
+        std::fabs(view_rh.m[1][1] - 1.0f) > 1e-5f) {
+        fail("mat4_look_at_rh failed RH basis mapping");
+    }
+
     // Quaternion round-trip against Hg Euler order Rx * Ry * Rz.
     const float euler[3] = {0.35f, -1.25f, 2.15f};
     const float zero_t[3] = {0.0f, 0.0f, 0.0f};

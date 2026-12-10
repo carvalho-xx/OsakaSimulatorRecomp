@@ -321,7 +321,7 @@ int main(int argc, char* argv[]) {
             } else if (ev.type == SDL_MOUSEBUTTONUP && ev.button.button == SDL_BUTTON_LEFT) {
                 dragging = false;
             } else if (ev.type == SDL_MOUSEMOTION && dragging) {
-                cam_yaw += static_cast<float>(ev.motion.xrel) * 0.008f;
+                cam_yaw -= static_cast<float>(ev.motion.xrel) * 0.008f;
                 cam_pitch = std::clamp(cam_pitch + static_cast<float>(ev.motion.yrel) * 0.008f,
                                        -1.35f,
                                        1.35f);
@@ -435,14 +435,14 @@ int main(int argc, char* argv[]) {
         const osaka::render::Vec3 eye = {
             cam_target.x + std::sin(cam_yaw) * cos_p * cam_dist,
             cam_target.y + std::sin(cam_pitch) * cam_dist,
-            cam_target.z - std::cos(cam_yaw) * cos_p * cam_dist,
+            cam_target.z + std::cos(cam_yaw) * cos_p * cam_dist,
         };
         const float aspect = static_cast<float>(draw_w) / static_cast<float>(draw_h);
-        const auto view = osaka::render::mat4_look_at_lh(eye, cam_target, {0.0f, 1.0f, 0.0f});
+        const auto view = osaka::render::mat4_look_at_rh(eye, cam_target, {0.0f, 1.0f, 0.0f});
         // Tighter near/far ratio (15..15000 vs original 100..10000 at VA 0x0050D29C)
         // keeps 24-bit depth buffer crisp while still rendering the sky dome and allowing close-up zoom.
         const auto proj =
-            osaka::render::mat4_perspective_lh_gl(45.0f * kPi / 180.0f, aspect, 15.0f, 15000.0f);
+            osaka::render::mat4_perspective_rh_gl(45.0f * kPi / 180.0f, aspect, 15.0f, 15000.0f);
         const auto view_proj = osaka::render::mat4_mul(view, proj);
 
         if (show_room) {
