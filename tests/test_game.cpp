@@ -348,6 +348,22 @@ void test_full_loop_with_assets(const fs::path& data_dir, const fs::path& tmp_di
     check(session.inventory().money() == 7940, "loaded original money == 7940");
     check(session.inventory().unlocked_count() == 19u, "loaded original unlocked_count == 19");
 
+    // Regression: Osaka must NEVER spawn at (0,0) inside the center kotatsu table on fresh boot
+    // or after unlocking kotatsu while standing at the room center.
+    {
+        const auto boot_koshi = session.osaka().koshi_world_position();
+        check(std::hypot(boot_koshi.x, boot_koshi.z) >= 115.0f,
+              "fresh boot with kotatsu owned spawns Osaka outside center kotatsu table");
+
+        // Force Osaka to (0,0) as if kotatsu was just purchased while standing at origin,
+        // then verify sync_with_inventory relocates her clear of the kotatsu.
+        session.osaka().start_routine("stand", nullptr, /*immediate=*/true, /*avoid_kotatsu=*/false);
+        session.osaka().sync_with_inventory(session.inventory());
+        const auto relocated_koshi = session.osaka().koshi_world_position();
+        check(std::hypot(relocated_koshi.x, relocated_koshi.z) >= 115.0f,
+              "sync_with_inventory relocates Osaka out of kotatsu footprint when kotatsu is owned");
+    }
+
     // Verify all 39 cataloged accessory nodes exist verbatim inside OSAKA.hgm and start HIDDEN.
     size_t acce_checked = 0;
     bool all_acce_nodes_exist = true;

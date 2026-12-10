@@ -667,6 +667,7 @@ int main(int argc, char* argv[]) {
                                 &osaka_gpu,
                                 session.osaka().face_index());
                         }
+                        session.osaka().sync_with_inventory(session.inventory());
                         room_props.update(session.inventory(), session.osaka());
                         config_menu.set_status(session.inventory().money(),
                                                session.inventory().collection_ratio());

@@ -138,7 +138,8 @@ bool OsakaController::init(const osaka::assets::BinArchive& model04,
 
     face_index_ = 1;
     completed_routines_ = 0;
-    return start_routine("stand", nullptr, /*immediate=*/true, /*avoid_kotatsu=*/false);
+    // Start standing on clear open floor (160, 140), never at (0, 0) where kotatsu/cushion sit.
+    return start_routine("stand", nullptr, /*immediate=*/true, /*avoid_kotatsu=*/true);
 }
 
 const osaka::hg::HgFile* OsakaController::get_or_load_anim(const char* anim_key,
@@ -504,7 +505,22 @@ bool OsakaController::start_routine_if_unlocked(std::string_view routine_id,
 void OsakaController::sync_with_inventory(const InventoryState& inventory,
                                           osaka::audio::SoundManager* audio) {
     const bool has_kotatsu = inventory.is_owned("kotatsu");
-    if (current_routine_ != nullptr && is_routine_unlocked(*current_routine_, inventory)) {
+    const bool in_kotatsu_routine =
+        current_routine_ != nullptr &&
+        (std::string_view(current_routine_->id) == "kotatsu" ||
+         std::string_view(current_routine_->id) == "iceCream" ||
+         std::string_view(current_routine_->id) == "milk");
+    const bool clipping_kotatsu =
+        has_kotatsu && !in_kotatsu_routine &&
+        (std::hypot(cur_x_, cur_z_) < kKotatsuObstacleRadius);
+
+    if (current_routine_ != nullptr && is_routine_unlocked(*current_routine_, inventory) &&
+        !clipping_kotatsu) {
+        return;
+    }
+    if (clipping_kotatsu && current_routine_ != nullptr &&
+        is_in_place_routine(current_routine_->id)) {
+        start_routine(current_routine_->id, audio, /*immediate=*/true, /*avoid_kotatsu=*/true);
         return;
     }
     if (inventory.is_owned("chair")) {
