@@ -58,10 +58,25 @@ public:
         bool effective_visible = true;
     };
 
+    struct PoseSnapshot {
+        struct NodePose {
+            float t[3] = {0.0f, 0.0f, 0.0f};
+            Quat q{};
+            float s[3] = {1.0f, 1.0f, 1.0f};
+        };
+        std::vector<NodePose> nodes;
+    };
+
     void init_from_file(osaka::hg::HgFile file);
 
     // Resets all nodes back to bind/rest pose TRS and visibility.
     void reset_to_rest_pose();
+
+    // Captures current local TRS/rotation of every node for smooth animation cross-fading.
+    PoseSnapshot capture_pose() const;
+
+    // Cross-fades current local transforms from `from` (alpha=0) to current pose (alpha=1).
+    void blend_from_pose(const PoseSnapshot& from, float alpha);
 
     // Evaluates an .hga animation clip at frame `time` onto matching Transform/Joint nodes.
     // Returns the number of channels applied.

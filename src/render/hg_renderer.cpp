@@ -144,6 +144,37 @@ void HgSceneState::reset_to_rest_pose() {
     }
 }
 
+HgSceneState::PoseSnapshot HgSceneState::capture_pose() const {
+    PoseSnapshot snap;
+    snap.nodes.resize(nodes_.size());
+    for (size_t i = 0; i < nodes_.size(); ++i) {
+        const auto& n = nodes_[i];
+        auto& dst = snap.nodes[i];
+        std::memcpy(dst.t, n.cur_t, sizeof(dst.t));
+        dst.q = n.use_cur_quat ? n.cur_q : quat_from_hg_euler(n.cur_r);
+        std::memcpy(dst.s, n.cur_s, sizeof(dst.s));
+    }
+    return snap;
+}
+
+void HgSceneState::blend_from_pose(const PoseSnapshot& from, float alpha) {
+    if (from.nodes.size() != nodes_.size()) {
+        return;
+    }
+    const float a = std::clamp(alpha, 0.0f, 1.0f);
+    for (size_t i = 0; i < nodes_.size(); ++i) {
+        auto& n = nodes_[i];
+        const auto& f = from.nodes[i];
+        for (int k = 0; k < 3; ++k) {
+            n.cur_t[k] = f.t[k] + (n.cur_t[k] - f.t[k]) * a;
+            n.cur_s[k] = f.s[k] + (n.cur_s[k] - f.s[k]) * a;
+        }
+        const Quat q_target = n.use_cur_quat ? n.cur_q : quat_from_hg_euler(n.cur_r);
+        n.cur_q = quat_slerp(f.q, q_target, a);
+        n.use_cur_quat = true;
+    }
+}
+
 size_t HgSceneState::apply_animation(const osaka::hg::HgFile& anim_file, float time, bool loop) {
     std::unordered_map<std::string_view, const osaka::hg::HgAnimCurve*> curve_map;
     curve_map.reserve(anim_file.anim_curves.size());
