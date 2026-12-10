@@ -1,8 +1,7 @@
 #pragma once
 
-// Cross-platform auto-detection of the read-only original game folder ("Osaka Simulator FINAL").
-// Allows launching osaka-sim directly (e.g. double-clicking bin/osaka-sim.exe on Windows)
-// without passing --data-dir explicitly.
+// Cross-platform generic auto-detection of the read-only original game files.
+// Does not depend on any specific folder name: probes for the required original .bin archives.
 
 #include <filesystem>
 #include <string>
@@ -10,30 +9,35 @@
 
 namespace osaka::platform {
 
-inline constexpr const char* kDefaultDataDirName = "Osaka Simulator FINAL";
-
 struct DataDirSearchResult {
     bool found = false;
     std::filesystem::path resolved_dir;
-    std::vector<std::filesystem::path> searched_paths;
+    std::vector<std::filesystem::path> searched_roots;
 };
 
-// Returns true iff dir is an existing directory containing the core original archives
-// (model/model00.bin and texture/texture00.bin).
+// Returns true iff dir is an existing directory containing the core original game archives
+// (model/model00.bin, animation/animation00.bin, texture/texture00.bin, sound/sound00.bin).
 bool is_valid_game_data_dir(const std::filesystem::path& dir);
 
 // Returns the directory containing the running executable (via SDL_GetBasePath with argv0 fallback).
 std::filesystem::path executable_directory(const char* argv0 = nullptr);
 
-// Searches for "Osaka Simulator FINAL" in priority order:
-//   1. exe_dir / "Osaka Simulator FINAL"
-//   2. cwd / "Osaka Simulator FINAL"
-//   3. exe_dir.parent_path() / "Osaka Simulator FINAL"   (e.g. extracted release root above bin/)
-//   4. cwd.parent_path() / "Osaka Simulator FINAL"
+// Searches for the folder containing the original game files without relying on its folder name:
+//   1. Directly in cwd (.) and exe_dir
+//   2. Any immediate subdirectory of cwd and exe_dir
+//   3. Parent directory (..) of exe_dir / cwd and their immediate subdirectories
 DataDirSearchResult find_game_data_dir(const std::filesystem::path& exe_dir,
                                        const std::filesystem::path& cwd);
 
-// Builds a clear English error message explaining where to place "Osaka Simulator FINAL".
+// Resolves a writable default save directory strictly outside the read-only data_dir.
+// Prefers preferred_default (e.g. "build/user_save") unless it would fall inside data_dir
+// (e.g. when the executable is placed directly inside the original game folder), in which case
+// it falls back to the OS user data directory via SDL_GetPrefPath.
+std::filesystem::path resolve_default_save_dir(
+    const std::filesystem::path& data_dir,
+    const std::filesystem::path& preferred_default = "build/user_save");
+
+// Builds a clear English error message explaining where to place the original game files.
 std::string format_missing_data_dir_message(const DataDirSearchResult& search_result,
                                             const std::filesystem::path& explicit_dir = {});
 

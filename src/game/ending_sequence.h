@@ -100,7 +100,7 @@ private:
 };
 
 // Returns true if `candidate` resolves to `forbidden_dir` or any path beneath it.
-// Enforces the project's strict read-only rule on "Osaka Simulator FINAL/".
+// Enforces the project's strict read-only rule on the original game folder.
 bool is_path_inside_dir(const std::filesystem::path& candidate,
                         const std::filesystem::path& forbidden_dir);
 

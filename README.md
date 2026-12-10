@@ -1,35 +1,37 @@
 # OsakaSimulatorRecomp
 
-Native Linux (x86_64) and Windows (x64) port of *Osaka Simulator FINAL* (`tsu_han.exe`), written in C++20 with SDL2 and OpenGL 3.3 Core.
+Native Linux (x86_64) and Windows (x64) port of *Osaka Simulator* (`tsu_han.exe`), written in C++20 with SDL2 and OpenGL 3.3 Core.
 
-This repository does not include any original game files. You need your own copy of `Osaka Simulator FINAL`.
+This repository does not include any original game files. You need your own copy of the original game.
 
 ## Quick Start
 
 1. **Download a release**
    Grab the latest Windows `.zip` or Linux `.tar.gz` from the [Releases](../../releases) page and extract it.
 
-2. **Place the original assets**
-   Copy your `Osaka Simulator FINAL` folder into the extracted folder (next to `bin/`, or directly inside `bin/` next to `osaka-sim`):
+2. **Add the original game files**
+   `osaka-sim` automatically finds the original `.bin` files (`model/`, `animation/`, `texture/`, `sound/`, `clipper/`) regardless of folder name. Put them in any of these spots:
+   - Directly next to `osaka-sim(.exe)` inside `bin/`
+   - Inside any subfolder next to `osaka-sim(.exe)` (or next to `bin/` in the extracted release folder)
 
    ```text
    OsakaSimulatorRecomp/
    ├── bin/
    │   └── osaka-sim(.exe)
-   └── Osaka Simulator FINAL/
+   └── <original-game-folder>/
        ├── model/
        ├── animation/
        ├── texture/
        └── ...
    ```
 
-   `Osaka Simulator FINAL` is never modified. Saves (`tsu_han.dat`) and config (`tsu_han.cfg`) are written separately to `build/user_save` (override with `--save-dir`).
+   The original files are never modified. Saves (`tsu_han.dat`) and config (`tsu_han.cfg`) are written outside the original game folder (override with `--save-dir`).
 
 3. **Run**
    - **Windows:** double-click `bin\osaka-sim.exe`
    - **Linux:** run `./bin/osaka-sim`
 
-   If you keep the assets elsewhere, pass `--data-dir "/path/to/Osaka Simulator FINAL"`.
+   If you keep the original game files somewhere else, pass `--data-dir "/path/to/original/game/folder"`.
 
 ## Controls
 
@@ -48,7 +50,7 @@ Osaka runs autonomously as a desktop toy — clicking on her does nothing, match
 
 | Flag | Description |
 | --- | --- |
-| `--data-dir <dir>` | Custom path to `Osaka Simulator FINAL` (auto-detected by default) |
+| `--data-dir <dir>` | Custom path to the folder containing the original game files (auto-detected by default) |
 | `--save-dir <dir>` | Writable folder for `tsu_han.dat` and `tsu_han.cfg` |
 | `--lang <en\|jp>` | Config menu language (`en` default, `jp` original Japanese) |
 | `--msaa <0\|2\|4>` | MSAA samples with automatic fallback (default `4`) |

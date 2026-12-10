@@ -1,6 +1,6 @@
 # ROADMAP — Port Nativo de Osaka Simulator (`tsu_han.exe`)
 
-Plano faseado de engenharia reversa e reconstrução nativa de **Osaka Simulator FINAL** (`tsu_han.exe`, PE32 x86, MSVC 6.0, DirectX 8, MFC 4.2) para **Linux e Windows modernos** usando **C/C++ + CMake + SDL2 + OpenGL 3.3 Core + áudio PCM (`miniaudio`/SDL2)**.
+Plano faseado de engenharia reversa e reconstrução nativa de **Osaka Simulator** (`tsu_han.exe`, PE32 x86, MSVC 6.0, DirectX 8, MFC 4.2) para **Linux e Windows modernos** usando **C/C++ + CMake + SDL2 + OpenGL 3.3 Core + áudio PCM (`miniaudio`/SDL2)**.
 
 Baseado em [01-triagem.md](01-triagem.md) e no reconhecimento direto do binário via Ghidra MCP (`ImageBase = 0x00400000`, `8.666` funções, `359` imports).
 
@@ -72,7 +72,7 @@ Baseado em [01-triagem.md](01-triagem.md) e no reconhecimento direto do binário
 - **Entregável:**
   - `docs/03-formato-bin.md` documentando o layout exato das TOCs e o manifesto completo dos 17 `.bin`.
   - Biblioteca reutilizável `src/assets/bin_archive.{h,cpp}` + tabela de manifestos.
-  - Ferramenta CLI `tools/bin_extractor` que extrai qualquer ou todos os `.bin` para um diretório de saída (ex.: `build/extracted/`), mantendo `Osaka Simulator FINAL/` intacto.
+  - Ferramenta CLI `tools/bin_extractor` que extrai qualquer ou todos os `.bin` para um diretório de saída (ex.: `build/extracted/`), mantendo a pasta original do jogo intacta.
 - **Validação:**
   - Extração completa dos 17 `.bin` com **0 erros de bounds** e soma dos tamanhos compatível com cada arquivo.
   - Validação automatizada (script/teste `ctest`) dos magic headers de cada categoria extraída:
@@ -179,7 +179,7 @@ Baseado em [01-triagem.md](01-triagem.md) e no reconhecimento direto do binário
   - `docs/06-plataforma-config-save.md` especificando o formato binário completo de `tsu_han.dat`, regras de `tsu_han.cfg`, mapa de teclas/mouse e modo Clipper.
   - Módulo `src/platform/` (janela SDL2, suporte a máscaras de recorte/transparência para `Window&Clip` quando o compositor suportar + fallback gracioso em janela padrão, input SDL2, relógio monotônico, leitor/escritor `.cfg` e `.dat`).
 - **Validação:**
-  - Teste unitário `ctest` lendo `Osaka Simulator FINAL/tsu_han.cfg` (todos os 11 parâmetros conferidos) e `Osaka Simulator FINAL/tsu_han.dat` (85 registros), re-serializando em memória e validando **equivalência byte-a-byte** com o `.dat` original.
+  - Teste unitário `ctest` lendo `<data-dir>/tsu_han.cfg` (todos os 11 parâmetros conferidos) e `<data-dir>/tsu_han.dat` (85 registros), re-serializando em memória e validando **equivalência byte-a-byte** com o `.dat` original.
   - Teste interativo confirmando resoluções `640x640`/`800x800`/`1200x1200`, fullscreen, arraste/movimento de janela, polling de teclas/cliques/scroll e estabilidade do delta-time.
 
 ---
@@ -276,4 +276,4 @@ Baseado em [01-triagem.md](01-triagem.md) e no reconhecimento direto do binário
 - **Validação:**
   - `ctest --output-on-failure` 100% verde.
   - Sessão de smoke test de 10+ minutos compilada com `-fsanitize=address,undefined` (ASan + UBSan) no Linux com **0 vazamentos críticos e 0 erros de UB**.
-  - Execução validada em X11/Wayland (Linux) e Windows moderno apontando para uma cópia somente leitura de `Osaka Simulator FINAL/`.
+  - Execução validada em X11/Wayland (Linux) e Windows moderno apontando para uma cópia somente leitura da pasta original do jogo.

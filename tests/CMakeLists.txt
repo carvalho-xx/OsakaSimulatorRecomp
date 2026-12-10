@@ -118,8 +118,19 @@ add_test(
     COMMAND $<TARGET_FILE:test_game>
 )
 
-set(OSAKA_ORIG_DATA_DIR "${CMAKE_SOURCE_DIR}/Osaka Simulator FINAL")
-if(EXISTS "${OSAKA_ORIG_DATA_DIR}/model/model00.bin")
+set(OSAKA_ORIG_DATA_DIR "")
+if(EXISTS "${CMAKE_SOURCE_DIR}/model/model00.bin")
+    set(OSAKA_ORIG_DATA_DIR "${CMAKE_SOURCE_DIR}")
+else()
+    file(GLOB _osaka_model00_candidates "${CMAKE_SOURCE_DIR}/*/model/model00.bin")
+    list(SORT _osaka_model00_candidates)
+    if(_osaka_model00_candidates)
+        list(GET _osaka_model00_candidates 0 _osaka_first_model00)
+        get_filename_component(_osaka_model_dir "${_osaka_first_model00}" DIRECTORY)
+        get_filename_component(OSAKA_ORIG_DATA_DIR "${_osaka_model_dir}" DIRECTORY)
+    endif()
+endif()
+if(OSAKA_ORIG_DATA_DIR AND EXISTS "${OSAKA_ORIG_DATA_DIR}/model/model00.bin")
     add_test(
         NAME bin_archive_validate_all_17
         COMMAND $<TARGET_FILE:test_bin_archive> --data-dir "${OSAKA_ORIG_DATA_DIR}"

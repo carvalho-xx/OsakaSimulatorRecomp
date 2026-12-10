@@ -281,7 +281,7 @@ void test_clipper_bmp_unit() {
 void test_original_cfg_dat_and_clipper(const fs::path& data_dir, const fs::path& tmp_dir) {
     using namespace osaka::platform;
 
-    // 1. Validate Osaka Simulator FINAL/tsu_han.cfg (all 11 parameters + byte-for-byte round-trip).
+    // 1. Validate original tsu_han.cfg (all 11 parameters + byte-for-byte round-trip).
     const fs::path cfg_path = data_dir / "tsu_han.cfg";
     const auto orig_cfg_bytes = read_file_bytes(cfg_path);
     AppConfig cfg{};
@@ -303,7 +303,7 @@ void test_original_cfg_dat_and_clipper(const fs::path& data_dir, const fs::path&
         }
     }
 
-    // 2. Validate Osaka Simulator FINAL/tsu_han.dat (85 items + exact byte-for-byte round-trip).
+    // 2. Validate original tsu_han.dat (85 items + exact byte-for-byte round-trip).
     const fs::path dat_path = data_dir / "tsu_han.dat";
     const auto orig_dat_bytes = read_file_bytes(dat_path);
     SaveData save{};
@@ -381,13 +381,23 @@ void test_data_dir_detection_unit() {
 
     auto make_valid_dir = [](const fs::path& dir) {
         fs::create_directories(dir / "model");
+        fs::create_directories(dir / "animation");
         fs::create_directories(dir / "texture");
+        fs::create_directories(dir / "sound");
         {
             std::ofstream f(dir / "model" / "model00.bin", std::ios::binary);
             f << "stub";
         }
         {
+            std::ofstream f(dir / "animation" / "animation00.bin", std::ios::binary);
+            f << "stub";
+        }
+        {
             std::ofstream f(dir / "texture" / "texture00.bin", std::ios::binary);
+            f << "stub";
+        }
+        {
+            std::ofstream f(dir / "sound" / "sound00.bin", std::ios::binary);
             f << "stub";
         }
     };
@@ -399,48 +409,86 @@ void test_data_dir_detection_unit() {
     fs::create_directories(bin_dir);
     fs::create_directories(work_dir);
 
-    // 1. Not found anywhere -> found == false + clear English message.
+    // 1. Not found anywhere -> found == false + generic English instructions (no hardcoded folder name).
     const auto miss = find_game_data_dir(bin_dir, work_dir);
-    if (miss.found || miss.searched_paths.size() != 4u) {
-        fail("find_game_data_dir should report not found with 4 unique candidates");
+    if (miss.found || miss.searched_roots.size() != 4u) {
+        fail("find_game_data_dir should report not found with 4 unique root locations");
     }
     const std::string miss_msg = format_missing_data_dir_message(miss);
-    if (miss_msg.find("Osaka Simulator FINAL") == std::string::npos ||
-        miss_msg.find("--data-dir") == std::string::npos) {
-        fail("format_missing_data_dir_message missing expected instructions");
+    if (miss_msg.find("original game") == std::string::npos ||
+        miss_msg.find("--data-dir") == std::string::npos ||
+        miss_msg.find("Osaka Simulator FINAL") != std::string::npos) {
+        fail("format_missing_data_dir_message must be generic English without hardcoded folder name");
     }
 
-    // 2. Empty dummy folder without model/model00.bin must be ignored in favor of parent folder.
-    fs::create_directories(bin_dir / kDefaultDataDirName);
-    make_valid_dir(work_parent / kDefaultDataDirName);
-    const auto hit_cwd_parent = find_game_data_dir(bin_dir, work_dir);
-    if (!hit_cwd_parent.found ||
-        hit_cwd_parent.resolved_dir != (work_parent / kDefaultDataDirName).lexically_normal()) {
-        fail("find_game_data_dir did not ignore empty dummy dir or find cwd parent");
+    // 2. Partial/empty dummy subfolder must be ignored; arbitrary subfolder under cwd parent is found.
+    fs::create_directories(bin_dir / "incomplete_folder" / "model");
+    const fs::path cwd_parent_sub = work_parent / "my_backup_assets_2003";
+    make_valid_dir(cwd_parent_sub);
+    const auto hit_cwd_parent_sub = find_game_data_dir(bin_dir, work_dir);
+    if (!hit_cwd_parent_sub.found ||
+        hit_cwd_parent_sub.resolved_dir != cwd_parent_sub.lexically_normal()) {
+        fail("find_game_data_dir did not detect arbitrary subfolder under cwd parent");
     }
 
-    // 3. Extracted release layout: Osaka Simulator FINAL in parent of bin/ (exe_dir.parent_path()).
-    make_valid_dir(release_root / kDefaultDataDirName);
+    // 3. Arbitrary subfolder under exe parent (extracted release root above bin/) wins over cwd parent sub.
+    const fs::path exe_parent_sub = release_root / "tsuhan_jp_copy";
+    make_valid_dir(exe_parent_sub);
+    const auto hit_exe_parent_sub = find_game_data_dir(bin_dir, work_dir);
+    if (!hit_exe_parent_sub.found ||
+        hit_exe_parent_sub.resolved_dir != exe_parent_sub.lexically_normal()) {
+        fail("find_game_data_dir did not detect arbitrary subfolder in release root (exe parent)");
+    }
+
+    // 4. Files directly in exe parent (..) win over parent subfolders.
+    make_valid_dir(release_root);
     const auto hit_exe_parent = find_game_data_dir(bin_dir, work_dir);
     if (!hit_exe_parent.found ||
-        hit_exe_parent.resolved_dir != (release_root / kDefaultDataDirName).lexically_normal()) {
-        fail("find_game_data_dir did not prioritize exe parent (release root) over cwd parent");
+        hit_exe_parent.resolved_dir != release_root.lexically_normal()) {
+        fail("find_game_data_dir did not prioritize exe parent directly over parent subfolders");
     }
 
-    // 4. Current working directory takes priority over exe parent.
-    make_valid_dir(work_dir / kDefaultDataDirName);
-    const auto hit_cwd = find_game_data_dir(bin_dir, work_dir);
-    if (!hit_cwd.found ||
-        hit_cwd.resolved_dir != (work_dir / kDefaultDataDirName).lexically_normal()) {
-        fail("find_game_data_dir did not prioritize cwd over parent folders");
+    // 5. Arbitrary immediate subfolder inside exe_dir wins over parent directories.
+    const fs::path exe_sub = bin_dir / "any_arbitrary_name";
+    make_valid_dir(exe_sub);
+    const auto hit_exe_sub = find_game_data_dir(bin_dir, work_dir);
+    if (!hit_exe_sub.found || hit_exe_sub.resolved_dir != exe_sub.lexically_normal()) {
+        fail("find_game_data_dir did not detect arbitrary subfolder inside exe_dir");
     }
 
-    // 5. Executable directory takes top priority (double-clicking osaka-sim.exe next to assets).
-    make_valid_dir(bin_dir / kDefaultDataDirName);
-    const auto hit_exe = find_game_data_dir(bin_dir, work_dir);
-    if (!hit_exe.found ||
-        hit_exe.resolved_dir != (bin_dir / kDefaultDataDirName).lexically_normal()) {
-        fail("find_game_data_dir did not prioritize exe_dir");
+    // 6. Arbitrary immediate subfolder inside cwd wins over exe_dir subfolder.
+    const fs::path cwd_sub = work_dir / "random_game_dir";
+    make_valid_dir(cwd_sub);
+    const auto hit_cwd_sub = find_game_data_dir(bin_dir, work_dir);
+    if (!hit_cwd_sub.found || hit_cwd_sub.resolved_dir != cwd_sub.lexically_normal()) {
+        fail("find_game_data_dir did not prioritize arbitrary subfolder inside cwd");
+    }
+
+    // 7. Original files directly inside exe_dir (same folder as osaka-sim) win over subfolders.
+    make_valid_dir(bin_dir);
+    const auto hit_exe_direct = find_game_data_dir(bin_dir, work_dir);
+    if (!hit_exe_direct.found || hit_exe_direct.resolved_dir != bin_dir.lexically_normal()) {
+        fail("find_game_data_dir did not detect original files directly in exe_dir");
+    }
+
+    // 8. Original files directly inside cwd (.) have highest auto-detect priority.
+    make_valid_dir(work_dir);
+    const auto hit_cwd_direct = find_game_data_dir(bin_dir, work_dir);
+    if (!hit_cwd_direct.found || hit_cwd_direct.resolved_dir != work_dir.lexically_normal()) {
+        fail("find_game_data_dir did not prioritize original files directly in cwd");
+    }
+
+    // 9. Safe default save_dir fallback when executable is launched inside the original game folder.
+    const fs::path outside_save = resolve_default_save_dir(bin_dir, work_dir / "build" / "user_save");
+    if (outside_save != work_dir / "build" / "user_save") {
+        fail("resolve_default_save_dir should preserve preferred_default when outside data_dir");
+    }
+    const fs::path inside_fallback =
+        resolve_default_save_dir(bin_dir, bin_dir / "build" / "user_save");
+    if (inside_fallback.empty() ||
+        inside_fallback.lexically_normal().string().rfind(bin_dir.lexically_normal().string(), 0) ==
+            0) {
+        fail("resolve_default_save_dir failed to relocate save_dir outside read-only data_dir");
     }
 
     fs::remove_all(base, ec);

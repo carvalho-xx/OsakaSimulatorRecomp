@@ -3,7 +3,7 @@
 // Procedural 512x512 English texture generator for model02/CONFIGMENU.hgm.
 // Preserves the star sprite and 3D digit glyphs from decoded texture02/CONFIG.tga while
 // repainting all panel labels, normal/hover buttons, and confirmation dialogs in crisp English.
-// Never modifies any file inside "Osaka Simulator FINAL/".
+// Never modifies any file inside the original game folder.
 
 #include "render/tga_loader.h"
 

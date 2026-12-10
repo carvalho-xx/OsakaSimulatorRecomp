@@ -1,8 +1,9 @@
 // tools/sound_test - CLI and interactive audio validation tool for Osaka Simulator (Phase 5).
-// Reads strictly read-only from --data-dir (default: "Osaka Simulator FINAL").
+// Reads strictly read-only from --data-dir (auto-detected if omitted).
 
 #include "audio/sound_manager.h"
 #include "platform/config.h"
+#include "platform/data_dir.h"
 
 #include <chrono>
 #include <cstdio>
@@ -21,7 +22,7 @@ namespace {
 void print_usage(const char* argv0) {
     std::printf(
         "Usage: %s [options]\n"
-        "  --data-dir <dir>   Read-only game directory (default: \"Osaka Simulator FINAL\")\n"
+        "  --data-dir <dir>   Read-only folder containing the original game files (auto-detected)\n"
         "  --list             List all 25 cataloged WAV sounds and exit\n"
         "  --play <id>        Play a single sound by logical ID (or index 0..24) and exit\n"
         "  --loop             Loop playback (with --play; Ctrl+C to stop)\n"
@@ -63,7 +64,8 @@ std::string resolve_id_or_index(std::string_view token) {
 } // namespace
 
 int main(int argc, char* argv[]) {
-    fs::path data_dir = "Osaka Simulator FINAL";
+    fs::path data_dir;
+    bool explicit_data_dir = false;
     std::string play_arg;
     bool list_only = false;
     bool loop_flag = false;
@@ -83,6 +85,7 @@ int main(int argc, char* argv[]) {
             null_audio = true;
         } else if (arg == "--data-dir" && i + 1 < argc) {
             data_dir = argv[++i];
+            explicit_data_dir = true;
         } else if (arg == "--play" && i + 1 < argc) {
             play_arg = argv[++i];
         } else {
@@ -95,6 +98,18 @@ int main(int argc, char* argv[]) {
     if (list_only) {
         print_catalog();
         return 0;
+    }
+
+    if (!explicit_data_dir) {
+        std::error_code cwd_ec;
+        const auto search = osaka::platform::find_game_data_dir(
+            osaka::platform::executable_directory(argv[0]), fs::current_path(cwd_ec));
+        if (!search.found) {
+            std::fprintf(stderr, "[error] %s\n",
+                         osaka::platform::format_missing_data_dir_message(search).c_str());
+            return 1;
+        }
+        data_dir = search.resolved_dir;
     }
 
     osaka::platform::AppConfig cfg = osaka::platform::AppConfig::defaults();

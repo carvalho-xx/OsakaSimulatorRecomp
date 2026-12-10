@@ -5,6 +5,7 @@ add_executable(bin_extractor
 target_link_libraries(bin_extractor
     PRIVATE
         osaka_assets
+        osaka_platform
         osaka_warnings
 )
 
@@ -16,6 +17,7 @@ target_link_libraries(hgm_inspect
     PRIVATE
         osaka_assets
         osaka_hg
+        osaka_platform
         osaka_warnings
 )
 
@@ -29,6 +31,7 @@ endif()
 
 target_link_libraries(hg_viewer
     PRIVATE
+        osaka_platform
         osaka_render
         osaka_warnings
 )

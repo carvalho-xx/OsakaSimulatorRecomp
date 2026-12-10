@@ -3,6 +3,7 @@
 
 #include "assets/bin_archive.h"
 #include "assets/bin_manifest.h"
+#include "platform/data_dir.h"
 
 #include <cstdio>
 #include <cstring>
@@ -18,7 +19,7 @@ namespace {
 void print_usage(const char* argv0) {
     std::printf(
         "Usage: %s [options]\n"
-        "  --data-dir <dir>   Read-only game directory (default: \"Osaka Simulator FINAL\")\n"
+        "  --data-dir <dir>   Read-only folder containing the original game files (auto-detected)\n"
         "  --out-dir <dir>    Output directory for extracted files (required unless --list)\n"
         "  --archive <id>     Filter to specific archive id or path (repeatable, e.g. model00)\n"
         "  --list             List archive TOC entries without writing files\n"
@@ -47,7 +48,8 @@ bool is_path_within(const fs::path& candidate, const fs::path& root) {
 } // namespace
 
 int main(int argc, char* argv[]) {
-    fs::path data_dir = "Osaka Simulator FINAL";
+    fs::path data_dir;
+    bool explicit_data_dir = false;
     fs::path out_dir;
     bool list_only = false;
     std::vector<std::string> requested_archives;
@@ -66,6 +68,7 @@ int main(int argc, char* argv[]) {
                 return 1;
             }
             data_dir = argv[++i];
+            explicit_data_dir = true;
         } else if (arg == "--out-dir") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "[error] Missing argument for --out-dir\n");
@@ -91,11 +94,24 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    if (!list_only && is_path_within(out_dir, data_dir)) {
-        std::fprintf(stderr,
-                     "[error] Refusing to write inside read-only --data-dir (%s)\n",
-                     data_dir.string().c_str());
-        return 1;
+    if (!list_only) {
+        if (!explicit_data_dir) {
+            std::error_code cwd_ec;
+            const auto search = osaka::platform::find_game_data_dir(
+                osaka::platform::executable_directory(argv[0]), fs::current_path(cwd_ec));
+            if (!search.found) {
+                std::fprintf(stderr, "[error] %s\n",
+                             osaka::platform::format_missing_data_dir_message(search).c_str());
+                return 1;
+            }
+            data_dir = search.resolved_dir;
+        }
+        if (is_path_within(out_dir, data_dir)) {
+            std::fprintf(stderr,
+                         "[error] Refusing to write inside read-only --data-dir (%s)\n",
+                         data_dir.string().c_str());
+            return 1;
+        }
     }
 
     std::vector<const osaka::assets::ArchiveDescriptor*> selected;

@@ -1,6 +1,6 @@
 # 01 — Triagem Inicial (`tsu_han.exe`)
 
-Consolidação da análise estática preliminar do executável e dos assets originais do jogo **Osaka Simulator FINAL** (mantidos intactos em `Osaka Simulator FINAL/`, somente leitura).
+Consolidação da análise estática preliminar do executável e dos assets originais do jogo **Osaka Simulator** (mantidos intactos na pasta original do jogo, somente leitura).
 
 ---
 
@@ -8,7 +8,7 @@ Consolidação da análise estática preliminar do executável e dos assets orig
 
 | Propriedade | Valor |
 | --- | --- |
-| Arquivo analisado | `Osaka Simulator FINAL/tsu_han.exe` |
+| Arquivo analisado | `<data-dir>/tsu_han.exe` |
 | Tamanho | `1.806.336` bytes (`1,72 MiB` / `1.764 KiB`) |
 | MD5 | `85123f9cdf6f11d359cc304fb0fda4de` |
 | SHA-1 | `405ca1d3ec4b6b5c34a2fb91722bc32d71aacb7d` |
@@ -98,7 +98,7 @@ Arquivo texto de configuração com linhas de comentário `//` (incluindo texto 
 | `HirahiraMode` | `0`: `Off`, `1`: `On` | `1` |
 | `ClearMode` | `0`: `Not clear data`, `1`: `Clear data` | `0` |
 
-### Outros arquivos na raiz de `Osaka Simulator FINAL/`
+### Outros arquivos na raiz da pasta original do jogo
 - **`init.log` (`166` bytes, ASCII/CRLF)**: log gerado na inicialização do Direct3D 8. Na cópia presente registra:
   ```text
   Start Initial FullScreen Mode...
@@ -158,4 +158,4 @@ O cruzamento dessas chaves com `tsu_han.exe` confirmou o mecanismo exato:
    - **Renderização (Direct3D 8 + `.vsa`/`.psa`)**: documentar os registradores e shaders `Hg*` para portá-los para shader moderno (GLSL/HLSL/WGSL).
    - **Entrada (DirectInput 8)**: mapear teclado e mouse diretamente para eventos da camada de janela.
    - **Áudio (DirectMusic 8 via COM)**: substituir por reprodutor PCM simples (ex.: SDL2/miniaudio), já que os dados internos são `.wav` padrão.
-   - **Assets (`.bin`)**: documentar o layout exato das tabelas de índice apontadas por `.rdata` e do leitor em `0x00415F50` para implementar um leitor/extrator em `tools/` sem modificar `Osaka Simulator FINAL/`.
+   - **Assets (`.bin`)**: documentar o layout exato das tabelas de índice apontadas por `.rdata` e do leitor em `0x00415F50` para implementar um leitor/extrator em `tools/` sem modificar a pasta original do jogo.

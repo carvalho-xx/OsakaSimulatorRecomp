@@ -238,7 +238,7 @@ if(OSAKA_BUILD_TESTS)
     add_subdirectory(tests)
 endif()
 
-# Portable packaging (never bundles proprietary assets from "Osaka Simulator FINAL/").
+# Portable packaging (never bundles proprietary original game assets).
 include(GNUInstallDirs)
 install(TARGETS osaka-sim
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}

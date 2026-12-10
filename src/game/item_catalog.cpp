@@ -8,7 +8,7 @@ namespace osaka::game {
 
 namespace {
 
-// Exact 85 items matching Osaka Simulator FINAL/tsu_han.dat in alphabetical order.
+// Exact 85 items matching original tsu_han.dat in alphabetical order.
 // Every accessory_node, outfit_model, outfit_tex, room_model, tv_item_tex, and cloth_sprite_tex
 // is verified verbatim against model00.bin, model04.bin, texture01.bin, and texture04.bin.
 constexpr ItemDef kItemCatalog[85] = {

@@ -46,7 +46,7 @@ constexpr const char* kAppVersion = "1.0.1";
 void print_usage(const char* argv0) {
     std::printf(
         "Usage: %s [options]\n"
-        "  --data-dir <dir>           Read-only game directory (default: auto-detect \"Osaka Simulator FINAL\")\n"
+        "  --data-dir <dir>           Read-only folder containing the original game files (auto-detected)\n"
         "  --save-dir <dir>           Writable save directory outside data-dir (default: \"build/user_save\")\n"
         "  --window-config <0..2>     Override WindowConfig preset (0=640, 1=800, 2=1200/1280)\n"
         "  --window-mode <0..2>       Override WindowMode (0=Window&Clip, 1=Window, 2=Fullscreen)\n"
@@ -81,6 +81,7 @@ int main(int argc, char* argv[]) {
     fs::path data_dir;
     bool explicit_data_dir = false;
     fs::path save_dir = "build/user_save";
+    bool explicit_save_dir = false;
     std::string initial_routine;
     std::string override_time;
     osaka::ui::UiLanguage ui_lang = osaka::ui::UiLanguage::English;
@@ -114,6 +115,7 @@ int main(int argc, char* argv[]) {
             explicit_data_dir = true;
         } else if (std::strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
             save_dir = argv[++i];
+            explicit_save_dir = true;
         } else if (std::strcmp(argv[i], "--routine") == 0 && i + 1 < argc) {
             initial_routine = argv[++i];
         } else if (std::strcmp(argv[i], "--time") == 0 && i + 1 < argc) {
@@ -158,6 +160,10 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         data_dir = search.resolved_dir;
+    }
+
+    if (!explicit_save_dir) {
+        save_dir = osaka::platform::resolve_default_save_dir(data_dir, save_dir);
     }
 
     if (osaka::game::is_path_inside_dir(save_dir, data_dir)) {

@@ -1,9 +1,10 @@
 // tools/hg_viewer — Interactive SDL2 + OpenGL 3.3 Core viewer for Osaka Simulator .hgm/.hga assets.
-// Reads strictly read-only from --data-dir (default: "Osaka Simulator FINAL").
+// Reads strictly read-only from --data-dir (auto-detected if omitted).
 
 #include "assets/bin_archive.h"
 #include "assets/bin_manifest.h"
 #include "hg/hg_loader.h"
+#include "platform/data_dir.h"
 #include "render/gl_loader.h"
 #include "render/hg_renderer.h"
 #include "render/math3d.h"
@@ -48,7 +49,7 @@ constexpr OutfitPreset kOutfits[] = {
 void print_usage(const char* argv0) {
     std::printf(
         "Usage: %s [options]\n"
-        "  --data-dir <dir>   Read-only game directory (default: \"Osaka Simulator FINAL\")\n"
+        "  --data-dir <dir>   Read-only folder containing the original game files (auto-detected)\n"
         "  --anim <key>       Initial animation from animation00.bin (default: OSAKACHAIR00)\n"
         "  --no-room          Hide room.hgm background on startup\n"
         "  --smoke-test       Load assets, render 1 frame, check GL errors, and exit\n"
@@ -110,7 +111,8 @@ void apply_osaka_outfit_and_face(osaka::render::HgGpuModel& osaka_gpu,
 } // namespace
 
 int main(int argc, char* argv[]) {
-    fs::path data_dir = "Osaka Simulator FINAL";
+    fs::path data_dir;
+    bool explicit_data_dir = false;
     std::string initial_anim = "OSAKACHAIR00";
     bool show_room = true;
     bool smoke_test = false;
@@ -123,6 +125,7 @@ int main(int argc, char* argv[]) {
         }
         if (arg == "--data-dir" && i + 1 < argc) {
             data_dir = argv[++i];
+            explicit_data_dir = true;
         } else if (arg == "--anim" && i + 1 < argc) {
             initial_anim = argv[++i];
         } else if (arg == "--no-room") {
@@ -134,6 +137,18 @@ int main(int argc, char* argv[]) {
             print_usage(argv[0]);
             return 1;
         }
+    }
+
+    if (!explicit_data_dir) {
+        std::error_code cwd_ec;
+        const auto search = osaka::platform::find_game_data_dir(
+            osaka::platform::executable_directory(argv[0]), fs::current_path(cwd_ec));
+        if (!search.found) {
+            const auto msg = osaka::platform::format_missing_data_dir_message(search);
+            osaka::platform::show_missing_data_dir_error(msg, !smoke_test);
+            return 1;
+        }
+        data_dir = search.resolved_dir;
     }
 
     // Load read-only archives before opening GL context so missing data fails cleanly.

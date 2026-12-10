@@ -4,6 +4,7 @@
 #include "assets/bin_archive.h"
 #include "assets/bin_manifest.h"
 #include "hg/hg_loader.h"
+#include "platform/data_dir.h"
 
 #include <algorithm>
 #include <array>
@@ -30,7 +31,7 @@ void print_usage(const char* argv0) {
         "Usage: %s [input] [options]\n"
         "Input (choose one):\n"
         "  --file <path>          Read extracted .hgm or .hga file from disk\n"
-        "  --data-dir <dir>       Read-only game directory (default: \"Osaka Simulator FINAL\")\n"
+        "  --data-dir <dir>       Read-only folder containing the original game files (auto-detected)\n"
         "  --archive <id>         Archive id/path (e.g. model04, animation00)\n"
         "  --entry <key_or_path>  Asset key/path inside --archive (e.g. OSAKA or model/osaka/osaka.hgm)\n"
         "Options:\n"
@@ -756,7 +757,8 @@ bool export_gltf(const osaka::hg::HgFile& file, const fs::path& gltf_path, std::
 
 int main(int argc, char* argv[]) {
     fs::path file_path;
-    fs::path data_dir = "Osaka Simulator FINAL";
+    fs::path data_dir;
+    bool explicit_data_dir = false;
     std::string archive_id;
     std::string entry_key;
     fs::path obj_out;
@@ -775,6 +777,7 @@ int main(int argc, char* argv[]) {
             file_path = argv[++i];
         } else if (arg == "--data-dir" && i + 1 < argc) {
             data_dir = argv[++i];
+            explicit_data_dir = true;
         } else if (arg == "--archive" && i + 1 < argc) {
             archive_id = argv[++i];
         } else if (arg == "--entry" && i + 1 < argc) {
@@ -790,11 +793,23 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    if (!obj_out.empty() && is_path_within(obj_out, data_dir)) {
+    if (file_path.empty() && !explicit_data_dir) {
+        std::error_code cwd_ec;
+        const auto search = osaka::platform::find_game_data_dir(
+            osaka::platform::executable_directory(argv[0]), fs::current_path(cwd_ec));
+        if (!search.found) {
+            std::fprintf(stderr, "[error] %s\n",
+                         osaka::platform::format_missing_data_dir_message(search).c_str());
+            return 1;
+        }
+        data_dir = search.resolved_dir;
+    }
+
+    if (!data_dir.empty() && !obj_out.empty() && is_path_within(obj_out, data_dir)) {
         std::fprintf(stderr, "[error] Refusing to write inside --data-dir\n");
         return 1;
     }
-    if (!gltf_out.empty() && is_path_within(gltf_out, data_dir)) {
+    if (!data_dir.empty() && !gltf_out.empty() && is_path_within(gltf_out, data_dir)) {
         std::fprintf(stderr, "[error] Refusing to write inside --data-dir\n");
         return 1;
     }
