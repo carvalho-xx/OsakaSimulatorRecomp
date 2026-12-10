@@ -16,7 +16,7 @@ struct DataDirSearchResult {
 };
 
 // Returns true iff dir is an existing directory containing the core original game archives
-// (model/model00.bin, animation/animation00.bin, texture/texture00.bin, sound/sound00.bin).
+// (model/model00.bin, model/texture00.bin, animation/animation00.bin, sound/sound00.bin).
 bool is_valid_game_data_dir(const std::filesystem::path& dir);
 
 // Returns the directory containing the running executable (via SDL_GetBasePath with argv0 fallback).

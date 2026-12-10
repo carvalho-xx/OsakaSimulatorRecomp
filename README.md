@@ -10,7 +10,7 @@ This repository does not include any original game files. You need your own copy
    Grab the latest Windows `.zip` or Linux `.tar.gz` from the [Releases](../../releases) page and extract it.
 
 2. **Add the original game files**
-   `osaka-sim` automatically finds the original `.bin` files (`model/`, `animation/`, `texture/`, `sound/`, `clipper/`) regardless of folder name. Put them in any of these spots:
+   `osaka-sim` automatically finds the original `.bin` files (`model/`, `animation/`, `clipper/`, `sound/`) regardless of folder name. Put them in any of these spots:
    - Directly next to `osaka-sim(.exe)` inside `bin/`
    - Inside any subfolder next to `osaka-sim(.exe)` (or next to `bin/` in the extracted release folder)
 
@@ -21,8 +21,8 @@ This repository does not include any original game files. You need your own copy
    └── <original-game-folder>/
        ├── model/
        ├── animation/
-       ├── texture/
-       └── ...
+       ├── clipper/
+       └── sound/
    ```
 
    The original files are never modified. Saves (`tsu_han.dat`) and config (`tsu_han.cfg`) are written outside the original game folder (override with `--save-dir`).

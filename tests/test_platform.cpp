@@ -281,6 +281,22 @@ void test_clipper_bmp_unit() {
 void test_original_cfg_dat_and_clipper(const fs::path& data_dir, const fs::path& tmp_dir) {
     using namespace osaka::platform;
 
+    // 0. Validate generic auto-detection against the real original game folder.
+    if (!is_valid_game_data_dir(data_dir)) {
+        fail("is_valid_game_data_dir failed on real original game directory: " + data_dir.string());
+    }
+    const auto real_direct = find_game_data_dir(data_dir, data_dir);
+    if (!real_direct.found) {
+        fail("find_game_data_dir failed when run directly inside real game directory");
+    }
+    if (data_dir.has_parent_path()) {
+        const auto parent = data_dir.parent_path();
+        const auto real_sub = find_game_data_dir(parent, parent);
+        if (!real_sub.found) {
+            fail("find_game_data_dir failed to detect real game directory as immediate subfolder");
+        }
+    }
+
     // 1. Validate original tsu_han.cfg (all 11 parameters + byte-for-byte round-trip).
     const fs::path cfg_path = data_dir / "tsu_han.cfg";
     const auto orig_cfg_bytes = read_file_bytes(cfg_path);
@@ -382,18 +398,17 @@ void test_data_dir_detection_unit() {
     auto make_valid_dir = [](const fs::path& dir) {
         fs::create_directories(dir / "model");
         fs::create_directories(dir / "animation");
-        fs::create_directories(dir / "texture");
         fs::create_directories(dir / "sound");
         {
             std::ofstream f(dir / "model" / "model00.bin", std::ios::binary);
             f << "stub";
         }
         {
-            std::ofstream f(dir / "animation" / "animation00.bin", std::ios::binary);
+            std::ofstream f(dir / "model" / "texture00.bin", std::ios::binary);
             f << "stub";
         }
         {
-            std::ofstream f(dir / "texture" / "texture00.bin", std::ios::binary);
+            std::ofstream f(dir / "animation" / "animation00.bin", std::ios::binary);
             f << "stub";
         }
         {

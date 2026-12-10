@@ -1,5 +1,7 @@
 #include "platform/data_dir.h"
 
+#include "assets/bin_manifest.h"
+
 #include <SDL.h>
 
 #include <algorithm>
@@ -109,15 +111,19 @@ bool is_valid_game_data_dir(const fs::path& dir) {
     if (!fs::is_directory(dir, ec) || ec) {
         return false;
     }
-    static constexpr const char* kRequiredArchives[] = {
-        "model/model00.bin",
-        "animation/animation00.bin",
-        "texture/texture00.bin",
-        "sound/sound00.bin",
+    static constexpr const char* kRequiredIds[] = {
+        "model00",
+        "texture00",
+        "animation00",
+        "sound00",
     };
-    for (const char* rel : kRequiredArchives) {
+    for (const char* id : kRequiredIds) {
+        const auto* desc = osaka::assets::find_archive(id);
+        if (!desc) {
+            return false;
+        }
         ec.clear();
-        if (!fs::is_regular_file(dir / rel, ec) || ec) {
+        if (!fs::is_regular_file(dir / desc->relative_path, ec) || ec) {
             return false;
         }
     }
@@ -255,12 +261,12 @@ std::string format_missing_data_dir_message(const DataDirSearchResult& search_re
     if (!explicit_dir.empty()) {
         oss << "Original game files were not found in:\n  " << explicit_dir.string() << "\n\n"
             << "Make sure --data-dir points to the folder containing the original game files\n"
-            << "(model/model00.bin, animation/animation00.bin, texture/texture00.bin, sound/sound00.bin).\n";
+            << "(model/model00.bin, model/texture00.bin, animation/animation00.bin, sound/sound00.bin).\n";
         return oss.str();
     }
 
     oss << "Could not find the original game files\n"
-        << "(model/model00.bin, animation/animation00.bin, texture/texture00.bin, sound/sound00.bin).\n\n"
+        << "(model/model00.bin, model/texture00.bin, animation/animation00.bin, sound/sound00.bin).\n\n"
         << "To fix this, do one of the following:\n"
         << "  - Place the original game files directly next to osaka-sim\n"
         << "  - Place the original game folder (any name) next to osaka-sim or in the parent folder of bin/\n"
