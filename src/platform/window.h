@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace osaka::platform {
 
@@ -24,6 +25,9 @@ void clamp_initial_window_pos(int32_t& x,
                               int32_t screen_w,
                               int32_t screen_h,
                               bool fullscreen);
+
+// Returns descending MSAA sample fallback chain ending in 0 (e.g. 4 -> {4, 2, 0}).
+std::vector<int> build_msaa_fallback_chain(int requested_samples);
 
 enum class WindowDragMode : uint8_t {
     None = 0,          // Disable client-area dragging
@@ -71,12 +75,14 @@ public:
     bool set_fullscreen(bool fullscreen, std::string* error_out = nullptr);
     bool set_topmost(bool topmost);
     void set_drag_mode(WindowDragMode mode);
+    void set_msaa_samples(int samples);
     void set_window_size(int width, int height);
     void set_title(const char* title);
 
     SDL_Window* sdl_window() const { return window_; }
     SDL_GLContext gl_context() const { return gl_ctx_; }
     uint64_t gl_context_generation() const { return gl_context_gen_; }
+    int msaa_samples() const { return actual_msaa_samples_; }
     bool is_open() const { return window_ != nullptr; }
     bool clipper_active() const { return clipper_active_; }
     bool is_fullscreen() const { return fullscreen_; }
@@ -99,6 +105,8 @@ private:
     SDL_Window* window_ = nullptr;
     SDL_GLContext gl_ctx_ = nullptr;
     uint64_t gl_context_gen_ = 0;
+    int requested_msaa_samples_ = 4;
+    int actual_msaa_samples_ = 0;
     bool sdl_video_owned_ = false;
     bool clipper_active_ = false;
     bool fullscreen_ = false;

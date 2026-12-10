@@ -24,6 +24,23 @@ void clamp_initial_window_pos(int32_t& x,
     }
 }
 
+std::vector<int> build_msaa_fallback_chain(int requested_samples) {
+    std::vector<int> chain;
+    const int req = std::clamp(requested_samples, 0, 16);
+    auto push_unique = [&](int v) {
+        if (std::find(chain.begin(), chain.end(), v) == chain.end()) {
+            chain.push_back(v);
+        }
+    };
+    if (req > 0) {
+        push_unique(req);
+        if (req > 4) push_unique(4);
+        if (req > 2) push_unique(2);
+    }
+    push_unique(0);
+    return chain;
+}
+
 PlatformWindow::~PlatformWindow() {
     destroy();
 }
@@ -114,12 +131,6 @@ bool PlatformWindow::create_internal(const AppConfig& cfg,
                                      std::string* error_out) {
     destroy_window_only();
 
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
-
     SDL_Rect display_bounds{0, 0, 1280, 1024};
     if (SDL_GetDisplayBounds(0, &display_bounds) != 0) {
         display_bounds = {0, 0, 1280, 1024};
@@ -141,6 +152,7 @@ bool PlatformWindow::create_internal(const AppConfig& cfg,
     fullscreen_ = cfg.is_fullscreen();
     fix_mode_ = cfg.is_position_fixed();
     clipper_active_ = false;
+    actual_msaa_samples_ = 0;
 
     if (clipper_mask != nullptr && !clipper_mask->alpha.empty()) {
         cached_clipper_mask_ = *clipper_mask;
@@ -149,70 +161,95 @@ bool PlatformWindow::create_internal(const AppConfig& cfg,
 
     // Create hidden first so XShape mask, GL context, and target position are applied
     // before X11/WM maps the window (avoids top-left teleport flash during reconfigure).
-    Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN;
+    Uint32 base_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN;
     if (cfg.is_topmost()) {
-        flags |= SDL_WINDOW_ALWAYS_ON_TOP;
+        base_flags |= SDL_WINDOW_ALWAYS_ON_TOP;
     }
     if (cfg.is_fullscreen()) {
-        flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+        base_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
     }
 
-    // Attempt shaped window for Window&Clip mode (VA 0x00427920), with graceful fallback.
-    if (cfg.is_clipper_mode() && !cfg.is_fullscreen() &&
-        clipper_mask != nullptr && !clipper_mask->alpha.empty()) {
-        const Uint32 shaped_flags = flags | SDL_WINDOW_BORDERLESS;
-        SDL_Window* shaped = SDL_CreateShapedWindow(title_.c_str(),
-                                                    static_cast<unsigned int>(std::max(0, pos_x)),
-                                                    static_cast<unsigned int>(std::max(0, pos_y)),
-                                                    static_cast<unsigned int>(width),
-                                                    static_cast<unsigned int>(height),
-                                                    shaped_flags);
-        if (shaped != nullptr && SDL_IsShapedWindow(shaped) == SDL_TRUE) {
-            window_ = shaped;
-            if (apply_clipper_shape(*clipper_mask)) {
-                clipper_active_ = true;
-            } else {
-                // Fallback gracefully to regular window if compositor rejects shape mask.
-                SDL_DestroyWindow(window_);
-                window_ = nullptr;
-            }
-        } else if (shaped != nullptr) {
-            SDL_DestroyWindow(shaped);
-        }
-    }
-
-    if (window_ == nullptr) {
-        if (!cfg.is_fullscreen()) {
-            flags |= SDL_WINDOW_RESIZABLE;
-        }
-        const int create_x = cfg.is_fullscreen() ? SDL_WINDOWPOS_UNDEFINED : pos_x;
-        const int create_y = cfg.is_fullscreen() ? SDL_WINDOWPOS_UNDEFINED : pos_y;
-        window_ = SDL_CreateWindow(title_.c_str(), create_x, create_y, width, height, flags);
-        if (window_ == nullptr) {
-            if (error_out) {
-                *error_out = std::string("SDL_CreateWindow failed: ") + SDL_GetError();
-            }
-            return false;
-        }
-    }
-
-    if (!cfg.is_fullscreen()) {
-        SDL_SetWindowPosition(window_, pos_x, pos_y);
-    }
-
-    gl_ctx_ = SDL_GL_CreateContext(window_);
-    if (gl_ctx_ == nullptr) {
-        if (error_out) {
-            *error_out = std::string("SDL_GL_CreateContext failed: ") + SDL_GetError();
-        }
+    // Attempt MSAA 4x -> 2x -> 0x gracefully so drivers/compositors without MSAA still boot.
+    const auto msaa_chain = build_msaa_fallback_chain(requested_msaa_samples_);
+    std::string last_err;
+    for (int samples : msaa_chain) {
         destroy_window_only();
-        return false;
+        fullscreen_ = cfg.is_fullscreen();
+        clipper_active_ = false;
+
+        SDL_GL_ResetAttributes();
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, samples > 0 ? 1 : 0);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, samples);
+
+        // Attempt shaped window for Window&Clip mode (VA 0x00427920), with graceful fallback.
+        if (cfg.is_clipper_mode() && !cfg.is_fullscreen() &&
+            clipper_mask != nullptr && !clipper_mask->alpha.empty()) {
+            const Uint32 shaped_flags = base_flags | SDL_WINDOW_BORDERLESS;
+            SDL_Window* shaped =
+                SDL_CreateShapedWindow(title_.c_str(),
+                                       static_cast<unsigned int>(std::max(0, pos_x)),
+                                       static_cast<unsigned int>(std::max(0, pos_y)),
+                                       static_cast<unsigned int>(width),
+                                       static_cast<unsigned int>(height),
+                                       shaped_flags);
+            if (shaped != nullptr && SDL_IsShapedWindow(shaped) == SDL_TRUE) {
+                window_ = shaped;
+                if (apply_clipper_shape(*clipper_mask)) {
+                    clipper_active_ = true;
+                } else {
+                    SDL_DestroyWindow(window_);
+                    window_ = nullptr;
+                }
+            } else if (shaped != nullptr) {
+                SDL_DestroyWindow(shaped);
+            }
+        }
+
+        if (window_ == nullptr) {
+            Uint32 flags = base_flags;
+            if (!cfg.is_fullscreen()) {
+                flags |= SDL_WINDOW_RESIZABLE;
+            }
+            const int create_x = cfg.is_fullscreen() ? SDL_WINDOWPOS_UNDEFINED : pos_x;
+            const int create_y = cfg.is_fullscreen() ? SDL_WINDOWPOS_UNDEFINED : pos_y;
+            window_ = SDL_CreateWindow(title_.c_str(), create_x, create_y, width, height, flags);
+            if (window_ == nullptr) {
+                last_err = std::string("SDL_CreateWindow failed: ") + SDL_GetError();
+                continue;
+            }
+        }
+
+        if (!cfg.is_fullscreen()) {
+            SDL_SetWindowPosition(window_, pos_x, pos_y);
+        }
+
+        gl_ctx_ = SDL_GL_CreateContext(window_);
+        if (gl_ctx_ == nullptr) {
+            last_err = std::string("SDL_GL_CreateContext failed: ") + SDL_GetError();
+            destroy_window_only();
+            continue;
+        }
+
+        int got_samples = 0;
+        SDL_GL_GetAttribute(SDL_GL_MULTISAMPLESAMPLES, &got_samples);
+        actual_msaa_samples_ = std::max(0, got_samples);
+        ++gl_context_gen_;
+        SDL_GL_SetSwapInterval(1);
+        install_hit_test();
+        SDL_ShowWindow(window_);
+        return true;
     }
-    ++gl_context_gen_;
-    SDL_GL_SetSwapInterval(1);
-    install_hit_test();
-    SDL_ShowWindow(window_);
-    return true;
+
+    if (error_out) {
+        *error_out = last_err.empty() ? "Failed to create SDL2/OpenGL window" : last_err;
+    }
+    destroy_window_only();
+    return false;
 }
 
 void PlatformWindow::destroy_window_only() {
@@ -419,6 +456,10 @@ bool PlatformWindow::set_topmost(bool topmost) {
 void PlatformWindow::set_drag_mode(WindowDragMode mode) {
     drag_mode_ = mode;
     install_hit_test();
+}
+
+void PlatformWindow::set_msaa_samples(int samples) {
+    requested_msaa_samples_ = std::clamp(samples, 0, 16);
 }
 
 void PlatformWindow::set_window_size(int width, int height) {

@@ -3,7 +3,7 @@ add_test(
     COMMAND $<TARGET_FILE:osaka-sim> --version
 )
 set_tests_properties(osaka_sim_version PROPERTIES
-    PASS_REGULAR_EXPRESSION "osaka-sim 0\\.1\\.0"
+    PASS_REGULAR_EXPRESSION "osaka-sim [0-9]+\\.[0-9]+\\.[0-9]+"
 )
 
 add_executable(test_bin_archive

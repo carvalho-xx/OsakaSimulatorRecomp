@@ -110,6 +110,20 @@ void test_config_unit() {
     if (x != 100 || y != 200) {
         fail("clamp_initial_window_pos altered valid in-bounds coords");
     }
+
+    // MSAA fallback chain check (4 -> {4,2,0}, 2 -> {2,0}, 0 -> {0}, 8 -> {8,4,2,0}).
+    if (build_msaa_fallback_chain(4) != std::vector<int>({4, 2, 0})) {
+        fail("build_msaa_fallback_chain(4) mismatch");
+    }
+    if (build_msaa_fallback_chain(2) != std::vector<int>({2, 0})) {
+        fail("build_msaa_fallback_chain(2) mismatch");
+    }
+    if (build_msaa_fallback_chain(0) != std::vector<int>({0})) {
+        fail("build_msaa_fallback_chain(0) mismatch");
+    }
+    if (build_msaa_fallback_chain(8) != std::vector<int>({8, 4, 2, 0})) {
+        fail("build_msaa_fallback_chain(8) mismatch");
+    }
 }
 
 void test_save_data_unit() {

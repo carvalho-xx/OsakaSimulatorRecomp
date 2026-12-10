@@ -705,6 +705,7 @@ void HgRenderer::draw_scene(const osaka::gl::Functions& gl,
     gl.Uniform1i(shader_.u_tex0, 0);
 
     glPolygonMode(GL_FRONT_AND_BACK, wireframe ? GL_LINE : GL_FILL);
+    glEnable(GL_MULTISAMPLE);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glFrontFace(GL_CCW);

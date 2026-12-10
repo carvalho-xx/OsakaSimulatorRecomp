@@ -41,7 +41,7 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr const char* kAppTitle = "Osaka Simulator";
-constexpr const char* kAppVersion = "0.1.0-phase7";
+constexpr const char* kAppVersion = "1.0.0";
 
 void print_usage(const char* argv0) {
     std::printf(
@@ -53,6 +53,7 @@ void print_usage(const char* argv0) {
         "  --routine <id>             Start with a specific Osaka routine (e.g. chair, chairRide, kotatsu)\n"
         "  --time <day|evening|night> Override room time of day\n"
         "  --lang <en|jp>             Config menu language (default: en)\n"
+        "  --msaa <0|2|4>             OpenGL MSAA samples with graceful fallback (default: 4)\n"
         "  --debug                    Enable debug HUD overlay and developer hotkeys (also toggle with F3)\n"
         "  --no-audio                 Use Null audio backend\n"
         "  --smoke-test               Render 1 frame and exit without saving\n"
@@ -81,6 +82,7 @@ int main(int argc, char* argv[]) {
     std::string initial_routine;
     std::string override_time;
     osaka::ui::UiLanguage ui_lang = osaka::ui::UiLanguage::English;
+    int msaa_samples = 4;
     int override_window_config = -1;
     int override_window_mode = -1;
     bool debug_mode = false;
@@ -120,6 +122,8 @@ int main(int argc, char* argv[]) {
                 std::fprintf(stderr, "Invalid --lang value: %s (expected en or jp)\n", lv);
                 return 1;
             }
+        } else if (std::strcmp(argv[i], "--msaa") == 0 && i + 1 < argc) {
+            msaa_samples = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--window-config") == 0 && i + 1 < argc) {
             override_window_config = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--window-mode") == 0 && i + 1 < argc) {
@@ -282,6 +286,7 @@ int main(int argc, char* argv[]) {
 
     osaka::platform::PlatformWindow window;
     window.set_drag_mode(osaka::platform::WindowDragMode::ClipperBorder);
+    window.set_msaa_samples(msaa_samples);
     if (!window.create(cfg, kAppTitle, load_mask_for_cfg(cfg), &err)) {
         std::fprintf(stderr, "[error] %s\n", err.c_str());
         return 1;
@@ -345,8 +350,10 @@ int main(int argc, char* argv[]) {
 
     if (debug_mode) {
         std::printf(
-            "[osaka-sim] Debug mode ON | RMB=ConfigMenu | LMB=Click Osaka/Buy TV | F3=Toggle Debug\n"
-            "  Dev keys (F3): T=Shop | O=Outfit | A=Accessory | N=Routine | D=Time | E=Ending\n");
+            "[osaka-sim] v%s | MSAA:%dx | RMB/M=ConfigMenu | LMB=Click Osaka/Buy TV | F3=Debug\n"
+            "  Dev keys (F3): T=Shop | O=Outfit | A=Accessory | N=Routine | D=Time | E=Ending\n",
+            kAppVersion,
+            window.msaa_samples());
     }
 
     osaka::platform::InputState input;
