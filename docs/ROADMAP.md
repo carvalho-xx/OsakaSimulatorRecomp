@@ -8,17 +8,17 @@ Baseado em [01-triagem.md](01-triagem.md) e no reconhecimento direto do binário
 
 ## Visão Geral das Fases
 
-| Fase | Escopo | Entregável Principal |
-| --- | --- | --- |
-| **Fase 0** | Higiene do Ghidra, mapa de `.text` e esqueleto CMake | `docs/02-mapa-binario.md` + app mínimo SDL2/OpenGL compilando |
-| **Fase 1** | Arquivos `.bin` (XOR 32-bit + tabelas `.rdata`) | `tools/bin_extractor` + `src/assets/` validando 100% dos 17 `.bin` |
-| **Fase 2** | Parser unificado `Hg` de `.hgm` (modelos) e `.hga` (animações) | `src/hg/` + `tools/hgm_inspect` parseando todos os 43 `.hgm` e `.hga` |
-| **Fase 3** | Shaders `Hg*` (`.vsa`/`.psa` → GLSL) e renderer OpenGL 3.3 | `src/render/` + `tools/hg_viewer` exibindo Osaka/sala animados no Linux |
-| **Fase 4** | Janela, Clipper, `tsu_han.cfg`, `tsu_han.dat`, timer e input SDL2 | `src/platform/` + testes round-trip de `.cfg`/`.dat` e input funcional |
-| **Fase 5** | Subsistema de áudio (DirectMusic 8 → mixer PCM) | `src/audio/` + `tools/sound_test` tocando os 25 `.wav` |
-| **Fase 6** | Dinâmica de tecido (`Hirahira`), câmera, fontes e UI 3D | `src/engine/` + `src/ui/` com câmera, tecido e `configMenu.hgm` interativos |
-| **Fase 7** | Lógica de jogo, IA da Osaka, `TSU_HANTV`, roupas e `endRoll` | `src/game/` jogável ponta-a-ponta com persistência completa |
-| **Fase 8** | Paridade Linux/Windows, sanitizers, CI e empacotamento | Binários finais `osaka-sim` (Linux) e `osaka-sim.exe` (Windows) |
+| Fase | Status | Escopo | Entregável Principal |
+| --- | --- | --- | --- |
+| **Fase 0** | Concluída | Higiene do Ghidra, mapa de `.text` e esqueleto CMake | `docs/02-mapa-binario.md` + app mínimo SDL2/OpenGL compilando |
+| **Fase 1** | Concluída | Arquivos `.bin` (XOR 32-bit + tabelas `.rdata`) | `tools/bin_extractor` + `src/assets/` validando 100% dos 17 `.bin` |
+| **Fase 2** | Concluída | Parser unificado `Hg` de `.hgm` (modelos) e `.hga` (animações) | `src/hg/` + `tools/hgm_inspect` parseando todos os 44 `.hgm` e 185 `.hga` |
+| **Fase 3** | Concluída | Shaders `Hg*` (`.vsa`/`.psa` → GLSL) e renderer OpenGL 3.3 | `src/render/` + `tools/hg_viewer` exibindo Osaka/sala animados no Linux |
+| **Fase 4** | Concluída | Janela, Clipper, `tsu_han.cfg`, `tsu_han.dat`, timer e input SDL2 | `src/platform/` + testes round-trip de `.cfg`/`.dat` e input funcional |
+| **Fase 5** | Concluída | Subsistema de áudio (DirectMusic 8 → mixer PCM) | `src/audio/` + `tools/sound_test` tocando os 25 `.wav` |
+| **Fase 6** | Concluída | Dinâmica de tecido (`Hirahira`), câmera, fontes e UI 3D | `src/engine/` + `src/ui/` com câmera, tecido e `configMenu.hgm` interativos |
+| **Fase 7** | Concluída | Lógica de jogo, IA da Osaka, `TSU_HANTV`, roupas e `endRoll` | `src/game/` jogável ponta-a-ponta com persistência completa |
+| **Fase 8** | Concluída | MSAA 4x, menu EN (`--lang jp`), presets CMake/CPack e polimento | `CMakePresets.json`, CPack (`TGZ`/`ZIP`), ASan/UBSan e `README.md` |
 
 ---
 
