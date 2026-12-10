@@ -58,6 +58,8 @@ public:
 
     // Maps window pixel coords to centered Menu UI coords matching ConfigMenu_ScreenToUi (VA 0x0042A8E0).
     static float compute_ui_scale(int viewport_w, int viewport_h);
+    static osaka::render::Mat4 compute_root_matrix(int viewport_w, int viewport_h);
+    static osaka::render::Mat4 compute_ui_view_proj(int viewport_w, int viewport_h);
     static void screen_to_ui(float screen_x,
                              float screen_y,
                              int viewport_w,

@@ -138,6 +138,21 @@ float ConfigMenuController::compute_ui_scale(int viewport_w, int viewport_h) {
     return (s > 1e-4f) ? s : 1.0f;
 }
 
+osaka::render::Mat4 ConfigMenuController::compute_root_matrix(int viewport_w, int viewport_h) {
+    // Matches ConfigMenu_Ctor (VA 0x00428F60): rot_x = +pi/2, scale = ui_scale*100, z = 20000.
+    const float menu_scale = compute_ui_scale(viewport_w, viewport_h) * 100.0f;
+    const float t[3] = {0.0f, 0.0f, 20000.0f};
+    const float r[3] = {kHalfPi, 0.0f, 0.0f};
+    const float s[3] = {menu_scale, menu_scale, menu_scale};
+    return osaka::render::mat4_hg_trs(t, r, s);
+}
+
+osaka::render::Mat4 ConfigMenuController::compute_ui_view_proj(int viewport_w, int viewport_h) {
+    const float w = static_cast<float>(std::max(1, viewport_w));
+    const float h = static_cast<float>(std::max(1, viewport_h));
+    return osaka::render::mat4_ortho_ui_gl(w * 100.0f, h * 100.0f);
+}
+
 void ConfigMenuController::screen_to_ui(float screen_x,
                                         float screen_y,
                                         int viewport_w,
@@ -435,18 +450,8 @@ void ConfigMenuController::draw(const osaka::gl::Functions& gl,
 
     sync_menu_nodes(cfg, hover_ux, hover_uy);
 
-    const float w = static_cast<float>(std::max(1, viewport_w));
-    const float h = static_cast<float>(std::max(1, viewport_h));
-    const float ui_scale = compute_ui_scale(viewport_w, viewport_h);
-    const float menu_scale = ui_scale * 100.0f;
-
-    // Matches ConfigMenu_Ctor (VA 0x00428F60): rot_x = +pi/2, scale = ui_scale*100, z = 20000.
-    const float t[3] = {0.0f, 0.0f, 20000.0f};
-    const float r[3] = {kHalfPi, 0.0f, 0.0f};
-    const float s[3] = {menu_scale, menu_scale, menu_scale};
-    const auto menu_root_mat = osaka::render::mat4_hg_trs(t, r, s);
-
-    const auto ui_vp = osaka::render::mat4_ortho_ui_gl(w * 100.0f, h * 100.0f);
+    const auto menu_root_mat = compute_root_matrix(viewport_w, viewport_h);
+    const auto ui_vp = compute_ui_view_proj(viewport_w, viewport_h);
 
     osaka::render::LightParams ui_light;
     ui_light.mode = osaka::render::LightMode::Directional;
@@ -458,13 +463,15 @@ void ConfigMenuController::draw(const osaka::gl::Functions& gl,
     scene_.update_world_matrices(menu_root_mat);
     renderer.draw_scene(gl, scene_, gpu_, ui_vp, ui_light, false, nullptr, true);
 
-    // Draw dynamic Yen & Collection % numbers using CONFIGMENU.hgm's own n0..n9 meshes (VA 0x0042B580).
-    const std::string yen_str = format_money_commas(display_money_);
-    draw_number_string(gl, renderer, ui_vp, ui_light, menu_root_mat, yen_str, 80.0f, 75.0f);
+    // Draw dynamic Yen & Collection % numbers when no confirmation dialog covers them (VA 0x0042B580).
+    if (dialog_ == ConfirmDialog::None) {
+        const std::string yen_str = format_money_commas(display_money_);
+        draw_number_string(gl, renderer, ui_vp, ui_light, menu_root_mat, yen_str, 80.0f, 75.0f);
 
-    char pct_buf[32]{};
-    std::snprintf(pct_buf, sizeof(pct_buf), "%.2f", collection_percent_);
-    draw_number_string(gl, renderer, ui_vp, ui_light, menu_root_mat, pct_buf, 80.0f, 95.0f);
+        char pct_buf[32]{};
+        std::snprintf(pct_buf, sizeof(pct_buf), "%.2f", collection_percent_);
+        draw_number_string(gl, renderer, ui_vp, ui_light, menu_root_mat, pct_buf, 80.0f, 95.0f);
+    }
 }
 
 void ConfigMenuController::set_status(int32_t money, float collection_ratio) {
