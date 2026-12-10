@@ -37,6 +37,72 @@ bool vec3_finite(const osaka::render::Vec3& v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
 
+struct NdcBounds {
+    float min_x = 1e9f, max_x = -1e9f;
+    float min_y = 1e9f, max_y = -1e9f;
+    float min_z = 1e9f, max_z = -1e9f;
+    size_t vertex_count = 0;
+
+    bool inside_frustum() const {
+        return vertex_count > 0 &&
+               min_x >= -1.0f && max_x <= 1.0f &&
+               min_y >= -1.0f && max_y <= 1.0f &&
+               min_z >= -1.0f && max_z <= 1.0f;
+    }
+};
+
+NdcBounds project_scene_ndc(const osaka::render::HgSceneState& scene,
+                            const osaka::render::Mat4& view_proj,
+                            std::string_view only_node = {}) {
+    NdcBounds b{};
+    for (const auto& node : scene.nodes()) {
+        if (!node.effective_visible || node.mesh_index < 0) {
+            continue;
+        }
+        if (!only_node.empty() && node.name != only_node) {
+            continue;
+        }
+        const auto& mesh = scene.file().meshes[static_cast<size_t>(node.mesh_index)];
+        const auto& w = node.world;
+        for (const auto& sub : mesh.submeshes) {
+            const int gi = scene.find_geometry(sub.geometry_name);
+            if (gi < 0) {
+                continue;
+            }
+            for (const auto& v : scene.file().geometries[static_cast<size_t>(gi)].vertices) {
+                const float wx = v.pos[0] * w.m[0][0] + v.pos[1] * w.m[1][0] +
+                                 v.pos[2] * w.m[2][0] + w.m[3][0];
+                const float wy = v.pos[0] * w.m[0][1] + v.pos[1] * w.m[1][1] +
+                                 v.pos[2] * w.m[2][1] + w.m[3][1];
+                const float wz = v.pos[0] * w.m[0][2] + v.pos[1] * w.m[1][2] +
+                                 v.pos[2] * w.m[2][2] + w.m[3][2];
+                const float cx = wx * view_proj.m[0][0] + wy * view_proj.m[1][0] +
+                                 wz * view_proj.m[2][0] + view_proj.m[3][0];
+                const float cy = wx * view_proj.m[0][1] + wy * view_proj.m[1][1] +
+                                 wz * view_proj.m[2][1] + view_proj.m[3][1];
+                const float cz = wx * view_proj.m[0][2] + wy * view_proj.m[1][2] +
+                                 wz * view_proj.m[2][2] + view_proj.m[3][2];
+                const float cw = wx * view_proj.m[0][3] + wy * view_proj.m[1][3] +
+                                 wz * view_proj.m[2][3] + view_proj.m[3][3];
+                if (std::fabs(cw) < 1e-6f) {
+                    continue;
+                }
+                const float nx = cx / cw;
+                const float ny = cy / cw;
+                const float nz = cz / cw;
+                b.min_x = std::min(b.min_x, nx);
+                b.max_x = std::max(b.max_x, nx);
+                b.min_y = std::min(b.min_y, ny);
+                b.max_y = std::max(b.max_y, ny);
+                b.min_z = std::min(b.min_z, nz);
+                b.max_z = std::max(b.max_z, nz);
+                ++b.vertex_count;
+            }
+        }
+    }
+    return b;
+}
+
 void test_catalog_and_inventory_unit() {
     const auto cat = osaka::game::item_catalog();
     check(cat.size() == 85u, "item_catalog has exactly 85 items");
@@ -298,6 +364,76 @@ void test_full_loop_with_assets(const fs::path& data_dir, const fs::path& tmp_di
     const auto& init_r = cfg_menu.clear_button_rect();
     check(init_r.contains(-108.0f, 136.0f),
           "ConfigMenu initialize0 hitbox matches CONFIGMENU.hgm node (-108,136)");
+
+    // Verify CONFIGMENU.hgm projected vertices lie strictly inside visible NDC [-1, 1] across resolutions.
+    const int test_res[][2] = {{640, 640}, {800, 800}, {1200, 1200}, {800, 600}, {1920, 1080}};
+    bool all_cfg_ndc_ok = true;
+    for (const auto& res : test_res) {
+        auto& cfg_scene = cfg_menu.scene_state();
+        cfg_scene.reset_to_rest_pose();
+        cfg_scene.update_world_matrices(
+            osaka::ui::ConfigMenuController::compute_root_matrix(res[0], res[1]));
+        const auto cfg_vp = osaka::ui::ConfigMenuController::compute_ui_view_proj(res[0], res[1]);
+        const auto bg_b = project_scene_ndc(cfg_scene, cfg_vp, "backgroundShape");
+        const auto ok_b = project_scene_ndc(cfg_scene, cfg_vp, "ok0Shape");
+        const auto star_b = project_scene_ndc(cfg_scene, cfg_vp, "starShape");
+        const auto dlg_b = project_scene_ndc(cfg_scene, cfg_vp, "dialogQuitShape");
+        if (!bg_b.inside_frustum() || !ok_b.inside_frustum() || !star_b.inside_frustum() ||
+            !dlg_b.inside_frustum() || !(dlg_b.max_z < ok_b.min_z && ok_b.max_z < bg_b.min_z)) {
+            all_cfg_ndc_ok = false;
+        }
+    }
+    check(all_cfg_ndc_ok,
+          "CONFIGMENU.hgm projects strictly inside NDC [-1,1] with valid front-to-back depth");
+
+    // Verify TSU_HANTV itemNamePlate, clothSpriteImage, and ALL 23 3D RoomItem previews
+    // project strictly inside visible NDC [-1, 1] at 640x640 and 1200x1200.
+    {
+        const auto tv_vp_640 = osaka::game::TsuHanTVController::compute_ui_view_proj(640, 640);
+        const auto tv_root_640 = osaka::game::TsuHanTVController::compute_tv_root_matrix(640, 640);
+        osaka::render::HgSceneState tv_copy = session.shop().scene_state();
+        tv_copy.clear_visible_overrides();
+        tv_copy.reset_to_rest_pose();
+        tv_copy.update_world_matrices(tv_root_640);
+        const auto plate_b = project_scene_ndc(tv_copy, tv_vp_640, "itemNamePlateShape");
+        const auto sprite_b = project_scene_ndc(tv_copy, tv_vp_640, "clothSpriteImageShape");
+        check(plate_b.inside_frustum(),
+              "TSU_HANTV itemNamePlateShape projects strictly inside NDC [-1,1]");
+        check(sprite_b.inside_frustum(),
+              "TSU_HANTV clothSpriteImageShape projects strictly inside NDC [-1,1]");
+
+        size_t props_checked = 0;
+        bool all_props_ndc_ok = true;
+        for (const auto& def : cat) {
+            if (def.category != osaka::game::ItemCategory::RoomItem || def.room_model == nullptr) {
+                continue;
+            }
+            const auto* p = props.find_prop(def.id);
+            if (!p) {
+                all_props_ndc_ok = false;
+                continue;
+            }
+            ++props_checked;
+            for (const int sz : {640, 1200}) {
+                const auto vp = osaka::game::TsuHanTVController::compute_ui_view_proj(sz, sz);
+                const auto pm = osaka::game::TsuHanTVController::compute_item_preview_matrix(
+                    p->bound_center, p->bound_radius, 0.7f, sz, sz);
+                osaka::render::HgSceneState ps;
+                p->build_preview_scene(ps, pm);
+                const auto b = project_scene_ndc(ps, vp);
+                const float cx = 0.5f * (b.min_x + b.max_x);
+                const float cy = 0.5f * (b.min_y + b.max_y);
+                if (!b.inside_frustum() || cx < -0.25f || cx > 0.55f || cy < 0.0f || cy > 0.65f) {
+                    std::fprintf(stderr,
+                                 "[NDC FAIL] prop %s @%d: x=[%.3f,%.3f] y=[%.3f,%.3f] z=[%.3f,%.3f]\n",
+                                 def.id, sz, b.min_x, b.max_x, b.min_y, b.max_y, b.min_z, b.max_z);
+                    all_props_ndc_ok = false;
+                }
+            }
+        }
+        check(props_checked == 23u && all_props_ndc_ok,
+              "all 23 TSU_HANTV 3D RoomItem previews project inside NDC [-1,1] in TV window");
+    }
 
     // Verify strict write guard against data_dir.
     check(!session.save_progress(data_dir, data_dir, &camera, &err),
