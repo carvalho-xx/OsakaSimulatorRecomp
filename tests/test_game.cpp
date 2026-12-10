@@ -329,30 +329,198 @@ void test_full_loop_with_assets(const fs::path& data_dir, const fs::path& tmp_di
     check(session.inventory().money() == 7940, "loaded original money == 7940");
     check(session.inventory().unlocked_count() == 19u, "loaded original unlocked_count == 19");
 
-    // Verify all 35 cataloged accessory nodes exist verbatim inside OSAKA.hgm.
+    // Verify all 39 cataloged accessory nodes exist verbatim inside OSAKA.hgm and start HIDDEN.
     size_t acce_checked = 0;
     bool all_acce_nodes_exist = true;
+    bool all_acce_start_hidden = true;
     for (const auto& def : cat) {
         if (def.accessory_node != nullptr) {
             ++acce_checked;
-            if (session.osaka().scene_state().find_node(def.accessory_node) < 0) {
+            const int nidx = session.osaka().scene_state().find_node(def.accessory_node);
+            if (nidx < 0) {
                 std::fprintf(stderr, "Missing OSAKA.hgm node for %s: %s\n", def.id, def.accessory_node);
                 all_acce_nodes_exist = false;
+            } else if (session.osaka().scene_state().nodes()[static_cast<size_t>(nidx)].effective_visible) {
+                std::fprintf(stderr, "Accessory node visible on init: %s (%s)\n", def.id, def.accessory_node);
+                all_acce_start_hidden = false;
             }
         }
     }
-    check(acce_checked >= 35u && all_acce_nodes_exist,
-          "all 35 cataloged accessory nodes exist verbatim in OSAKA.hgm");
+    check(acce_checked == 39u && all_acce_nodes_exist,
+          "all 39 cataloged accessory nodes exist verbatim in OSAKA.hgm");
+    check(all_acce_start_hidden,
+          "all 39 accessory nodes (incl. muneAcce, koshiAcce, capNeneko, bracelets) start hidden");
+    {
+        const auto* haibane = osaka::game::find_item_def("haibane");
+        const auto* cloth_def = osaka::game::find_item_def("clothDefault");
+        check(haibane != nullptr && haibane->category == osaka::game::ItemCategory::Accessory &&
+                  std::string_view(haibane->accessory_node) == "angelWing",
+              "haibane is classified as Accessory (angelWing) matching FUN_0044CB50");
+        check(cloth_def != nullptr && cloth_def->outfit_model != nullptr &&
+                  std::string_view(cloth_def->outfit_model) == "CLOTH",
+              "clothDefault maps to static non-dynamic CLOTH.hgm matching FUN_0044D510");
 
-    // Verify RoomPropsManager loads all 23 room props + 10 outfit meshes and animates cleanly.
+        // Exclusivity test: equip owned accessories one by one and confirm zero stacking.
+        auto& inv = session.inventory();
+        inv.set_owned("chiyoMimi", true);
+        inv.set_owned("haibane", true);
+        inv.set_owned("nekoMimi", true);
+        inv.set_owned("witchCap", false);
+        check(!inv.equip_accessory("witchCap"), "unowned accessory cannot be equipped");
+
+        for (const char* acc_id : {"chiyoMimi", "haibane", "nekoMimi"}) {
+            check(inv.equip_accessory(acc_id), "equip owned accessory succeeds");
+            inv.apply_equipment_visuals(session.osaka().scene_state(), nullptr, 1);
+            session.osaka().scene_state().update_world_matrices();
+            const auto* equipped = inv.equipped_accessory();
+            size_t visible_acce = 0;
+            for (const auto& def : cat) {
+                if (def.accessory_node != nullptr) {
+                    const int idx = session.osaka().scene_state().find_node(def.accessory_node);
+                    if (idx >= 0 &&
+                        session.osaka().scene_state().nodes()[static_cast<size_t>(idx)].effective_visible) {
+                        ++visible_acce;
+                        check(equipped != nullptr &&
+                                  std::string_view(def.accessory_node) == equipped->accessory_node,
+                              "only the single equipped accessory is visible");
+                    }
+                }
+            }
+            check(visible_acce == 1u, "exactly 1 accessory visible at a time (no stacking)");
+            if (std::string_view(acc_id) == "chiyoMimi") {
+                const int ridx = session.osaka().scene_state().find_node("osageChiyoR");
+                const int lidx = session.osaka().scene_state().find_node("osageChiyoL");
+                check(ridx >= 0 && lidx >= 0 &&
+                          session.osaka().scene_state().nodes()[static_cast<size_t>(ridx)].effective_visible &&
+                          session.osaka().scene_state().nodes()[static_cast<size_t>(lidx)].effective_visible,
+                      "chiyoMimi enables osageChiyoR and osageChiyoL children");
+            }
+        }
+        inv.equip_accessory("");
+        inv.apply_equipment_visuals(session.osaka().scene_state(), nullptr, 1);
+        session.osaka().scene_state().update_world_matrices();
+        // Restore original save inventory state before subsequent tests.
+        check(session.load_progress(data_dir, tmp_dir, cfg, &camera, &err),
+              "restore original save state after accessory exclusivity test");
+    }
+
+    // Verify RoomPropsManager loads all 23 room props (18 permanent + 5 handheld) + 10 outfit meshes,
+    // and enforces strict RoomItem persistence (Kotatsu regression).
     osaka::game::RoomPropsManager props;
     check(props.init(model00, model04, &err), "RoomPropsManager::init loads all props & outfits");
-    check(props.loaded_prop_count() >= 23u, "RoomPropsManager loaded >= 23 room props");
+    check(props.loaded_prop_count() == 23u, "RoomPropsManager loaded all 23 room props");
     check(props.loaded_outfit_mesh_count() == 10u, "RoomPropsManager loaded all 10 model04 outfits");
+    {
+        size_t perm_count = 0;
+        size_t hand_count = 0;
+        for (const auto& def : cat) {
+            if (def.category != osaka::game::ItemCategory::RoomItem) continue;
+            const auto* p = props.find_prop(def.id);
+            if (p != nullptr) {
+                if (p->permanent_in_room) ++perm_count;
+                else ++hand_count;
+            }
+        }
+        check(perm_count == 18u && hand_count == 5u,
+              "exact model00.bin split: 18 permanent placed room props and 5 hidden-at-rest hand props");
+
+        // Kotatsu regression #1: when unowned, kotatsu MUST NEVER spawn even if routine is forced.
+        session.inventory().set_owned("kotatsu", false);
+        check(!session.osaka().start_routine_if_unlocked("kotatsu", session.inventory(), nullptr, true),
+              "start_routine_if_unlocked rejects unowned kotatsu");
+        session.osaka().start_routine("kotatsu", nullptr, /*immediate=*/true, false);
+        props.update(session.inventory(), session.osaka());
+        check(props.find_prop("kotatsu") != nullptr && !props.find_prop("kotatsu")->visible_now,
+              "unowned kotatsu NEVER spawns even when forced into kotatsu routine");
+
+        // Kotatsu regression #2: when owned, kotatsu stays continuously visible across chair/walk/stand.
+        session.inventory().set_owned("kotatsu", true);
+        session.osaka().start_routine("chair", nullptr, /*immediate=*/true, true);
+        props.update(session.inventory(), session.osaka());
+        check(props.find_prop("kotatsu")->visible_now,
+              "owned kotatsu stays continuously visible while Osaka sits on chair");
+        session.osaka().start_routine("watchTV", nullptr, /*immediate=*/false, true);
+        props.update(session.inventory(), session.osaka());
+        check(props.find_prop("kotatsu")->visible_now,
+              "owned kotatsu stays continuously visible while Osaka walks across the room");
+
+        // Hand prop invariant: milk stays hidden during idle/Enter, appears only during Loop in Osaka's hand.
+        session.inventory().set_owned("milk", true);
+        session.inventory().set_owned("reizouko", true);
+        session.osaka().start_routine("chair", nullptr, /*immediate=*/true, true);
+        props.update(session.inventory(), session.osaka());
+        check(!props.find_prop("milk")->visible_now,
+              "owned hand prop milk stays hidden when Osaka is doing another routine");
+
+        session.osaka().start_routine("milk", nullptr, /*immediate=*/true, true);
+        props.update(session.inventory(), session.osaka());
+        check(session.osaka().current_phase() == osaka::game::RoutinePhase::Enter &&
+                  !props.find_prop("milk")->visible_now,
+              "hand prop milk stays hidden during OSAKAEATDOWN00 Enter phase");
+        // Advance through Enter into Loop and verify milk appears in Osaka's hand (not behind wall z=-382).
+        for (int i = 0; i < 600 && session.osaka().current_phase() != osaka::game::RoutinePhase::Loop; ++i) {
+            session.update(0.05f, room_scene, &audio);
+        }
+        props.update(session.inventory(), session.osaka());
+        const auto* milkp = props.find_prop("milk");
+        const auto milk_pos = milkp->scene.node_world_position("milk");
+        const auto hand_pos = session.osaka().scene_state().node_world_position("osakaHandlingR");
+        const float hand_dist = std::hypot(milk_pos.x - hand_pos.x, milk_pos.z - hand_pos.z);
+        check(milkp->visible_now && hand_dist < 40.0f && milk_pos.z > -200.0f,
+              "owned hand prop milk appears during Loop attached to Osaka's hand");
+
+        // TV pre-ending vs post-ending CRT/LCD swap (FUN_004452A0).
+        session.inventory().set_owned("ending", false);
+        props.update(session.inventory(), session.osaka());
+        const auto* tvp = props.find_prop("tv");
+        const int crt_idx = tvp->scene.find_node("Tv");
+        const int lcd_idx = tvp->scene.find_node("tv2003lcdvc");
+        check(crt_idx >= 0 && lcd_idx >= 0 &&
+                  tvp->scene.nodes()[static_cast<size_t>(crt_idx)].effective_visible &&
+                  !tvp->scene.nodes()[static_cast<size_t>(lcd_idx)].effective_visible,
+              "TV shows CRT (Tv) and hides LCD (tv2003lcdvc) before ending is owned");
+
+        session.inventory().set_owned("ending", true);
+        props.update(session.inventory(), session.osaka());
+        check(!tvp->scene.nodes()[static_cast<size_t>(crt_idx)].effective_visible &&
+                  tvp->scene.nodes()[static_cast<size_t>(lcd_idx)].effective_visible,
+              "TV hides CRT and shows post-ending LCD (tv2003lcdvc) once ending is owned");
+
+        // Restore original save inventory state.
+        check(session.load_progress(data_dir, tmp_dir, cfg, &camera, &err),
+              "restore save state after RoomItem persistence tests");
+    }
     props.update(session.inventory(), session.osaka());
     check(props.visible_prop_count() >= 4u, "owned furniture props are visible in room");
     check(props.find_prop("chair") != nullptr && props.find_prop("chair")->visible_now,
           "owned chair prop is visible");
+
+    // Verify FSM gating: with only starter items (no kotatsu/reizouko/senpuki/segway),
+    // autonomous selection NEVER picks an unowned routine, and milk/iceCream require kotatsu+reizouko.
+    {
+        osaka::game::InventoryState starter_inv;
+        starter_inv.reset_new_game();
+        starter_inv.set_owned("milk", true);
+        starter_inv.set_owned("iceCream", true);
+        for (const auto& r : osaka::game::osaka_routines()) {
+            const std::string_view rid(r.id);
+            if (rid == "kotatsu" || rid == "senpuki" || rid == "segway" ||
+                rid == "reizouko" || rid == "conga" || rid == "lightSaber" ||
+                rid == "teleporter" || rid == "milk" || rid == "iceCream") {
+                check(!osaka::game::is_routine_unlocked(r, starter_inv),
+                      "unowned RoomItem (and milk/iceCream without kotatsu+reizouko) gated off in FSM");
+            }
+        }
+        // Unlock kotatsu + reizouko -> milk & iceCream now unlocked!
+        starter_inv.set_owned("kotatsu", true);
+        starter_inv.set_owned("reizouko", true);
+        for (const auto& r : osaka::game::osaka_routines()) {
+            if (std::string_view(r.id) == "milk" || std::string_view(r.id) == "iceCream") {
+                check(osaka::game::is_routine_unlocked(r, starter_inv),
+                      "milk/iceCream unlock once kotatsu + reizouko + item are owned");
+            }
+        }
+    }
 
     // Verify ConfigMenu extracts exact hitboxes from CONFIGMENU.hgm nodes (e.g. ok0 at x=+124, z=+136).
     osaka::ui::ConfigMenuController cfg_menu;
@@ -435,11 +603,35 @@ void test_full_loop_with_assets(const fs::path& data_dir, const fs::path& tmp_di
               "all 23 TSU_HANTV 3D RoomItem previews project inside NDC [-1,1] in TV window");
     }
 
-    // Verify strict write guard against data_dir.
+    // Verify strict write guard against data_dir for both tsu_han.dat and tsu_han.cfg.
     check(!session.save_progress(data_dir, data_dir, &camera, &err),
           "save_progress refuses writing directly into data_dir");
     check(!session.save_progress(data_dir, data_dir / "subdir", &camera, &err),
           "save_progress refuses writing into subdirectory of data_dir");
+    check(!osaka::game::GameSession::save_config(data_dir, data_dir, cfg, &err),
+          "save_config refuses writing directly into data_dir");
+    {
+        osaka::platform::AppConfig custom_cfg = osaka::platform::AppConfig::defaults();
+        custom_cfg.window_config = 1;
+        custom_cfg.window_mode = 1;
+        custom_cfg.topmost_mode = 1;
+        custom_cfg.fix_mode = 1;
+        custom_cfg.sound_mode = 0;
+        custom_cfg.camera_mode = 0;
+        custom_cfg.hirahira_mode = 0;
+        custom_cfg.clear_mode = 0;
+        check(osaka::game::GameSession::save_config(data_dir, tmp_dir, custom_cfg, &err),
+              "save_config writes tsu_han.cfg into tmp_dir");
+        osaka::platform::AppConfig loaded_cfg{};
+        check(osaka::game::GameSession::load_config(data_dir, tmp_dir, loaded_cfg, &err),
+              "load_config reloads tsu_han.cfg from tmp_dir");
+        check(loaded_cfg.window_config == 1 && loaded_cfg.window_mode == 1 &&
+                  loaded_cfg.topmost_mode == 1 && loaded_cfg.fix_mode == 1 &&
+                  loaded_cfg.sound_mode == 0 && loaded_cfg.camera_mode == 0 &&
+                  loaded_cfg.hirahira_mode == 0 && loaded_cfg.clear_mode == 0,
+              "save_config/load_config round-trip preserves 100% of tsu_han.cfg fields");
+        fs::remove(tmp_dir / "tsu_han.cfg", ec);
+    }
 
     // Step Osaka FSM through full Enter -> Loop -> Exit cycles.
     session.shop().set_auto_broadcast(false);
@@ -516,6 +708,31 @@ void test_full_loop_with_assets(const fs::path& data_dir, const fs::path& tmp_di
         check(reached_chair_enter, "Osaka walked around kotatsu to chair and entered OSAKACHAIRDOWN00");
         check(max_step_chair < 20.0f,
               "senpuki -> chair walk has continuous XZ motion (<20 u/frame, zero teleport)");
+
+        // Verify segway Enter->Loop->Exit has zero 427-unit teleport to origin.
+        session.inventory().set_owned("segway", true);
+        check(session.osaka().start_routine("segway", &audio, /*immediate=*/true, true),
+              "start segway routine for continuity test");
+        float max_seg_step = 0.0f;
+        prev_pos = session.osaka().koshi_world_position();
+        bool saw_seg_loop = false;
+        bool saw_seg_exit = false;
+        for (int i = 0; i < 1800 && !(saw_seg_loop && saw_seg_exit); ++i) {
+            session.update(1.0f / 30.0f, room_scene, &audio);
+            const auto p = session.osaka().koshi_world_position();
+            const float step = std::hypot(p.x - prev_pos.x, p.z - prev_pos.z);
+            max_seg_step = std::max(max_seg_step, step);
+            prev_pos = p;
+            if (session.osaka().current_phase() == osaka::game::RoutinePhase::Loop) {
+                saw_seg_loop = true;
+            } else if (saw_seg_loop &&
+                       session.osaka().current_phase() == osaka::game::RoutinePhase::Exit) {
+                saw_seg_exit = true;
+            }
+        }
+        check(saw_seg_loop && saw_seg_exit, "segway visited Enter -> Loop -> Exit");
+        check(max_seg_step < 35.0f,
+              "segway Enter->Loop->Exit stays anchored at segwayInit (zero 427-unit teleport)");
     }
 
     // Verify door outing (Enter OSAKADOOROUT00 -> Away hidden -> Loop OSAKADOORIN00 visible).
@@ -586,6 +803,31 @@ void test_full_loop_with_assets(const fs::path& data_dir, const fs::path& tmp_di
               "reloaded save preserves updated money");
     }
 
+    // Verify buying a RoomItem via TSU_HANTV makes it appear immediately in RoomPropsManager and persist.
+    {
+        session.shop().dismiss_broadcast(nullptr);
+        session.inventory().set_owned("senpuki", false);
+        props.update(session.inventory(), session.osaka());
+        check(!props.find_prop("senpuki")->visible_now, "unowned senpuki hidden before TV purchase");
+
+        const auto* senpuki_def = osaka::game::find_item_def("senpuki");
+        session.inventory().set_money(senpuki_def->price + 500);
+        check(session.shop().start_broadcast(senpuki_def, session.inventory().money(), &audio),
+              "start TV broadcast for senpuki");
+        check(session.shop().purchase_current_offer(session.inventory(), &audio) ==
+                  osaka::game::PurchaseResult::Ok,
+              "purchase senpuki via TSU_HANTV");
+        props.update(session.inventory(), session.osaka());
+        check(props.find_prop("senpuki")->visible_now,
+              "purchased senpuki appears immediately in room");
+        check(session.save_progress(data_dir, tmp_dir, &camera, &err),
+              "save progress after purchasing senpuki");
+        osaka::game::GameSession reloaded_s;
+        check(reloaded_s.load_progress(data_dir, tmp_dir, cfg, nullptr, &err) &&
+                  reloaded_s.inventory().is_owned("senpuki"),
+              "purchased senpuki persists after reloading tsu_han.dat");
+    }
+
     // Dismiss/settle shop, then unlock all 84 non-ending items and trigger Ending Sequence.
     session.shop().dismiss_broadcast(nullptr);
     for (const auto& def : cat) {
@@ -603,10 +845,30 @@ void test_full_loop_with_assets(const fs::path& data_dir, const fs::path& tmp_di
     check(end_buy == osaka::game::PurchaseResult::TriggeredEnding,
           "purchasing 'ending' returns TriggeredEnding");
 
-    // Next session.update() starts EndingSequence & loads ed_mix_master.wav from sound01.bin.
+    // Next session.update() starts EndingSequence, cleanly dismisses shop, & loads ed_mix_master.wav.
     session.update(1.0f / 30.0f, room_scene, &audio);
     check(session.ending().is_active(), "EndingSequence automatically activates after purchase");
+    check(!session.shop().is_active(), "TSU_HANTV overlay dismissed cleanly when Ending starts");
     check(audio.is_ending_loaded(), "ed_mix_master.wav loaded on demand from sound01.bin");
+
+    // Verify ENDROLL texture overrides (VA 0x0041B4F0) and orthographic NDC frustum projection.
+    {
+        osaka::render::HgGpuModel end_gpu_mock;
+        osaka::game::EndingSequence::apply_gpu_texture_overrides(end_gpu_mock);
+        check(end_gpu_mock.resolve_texture_filename(
+                  session.ending().endroll_scene(), "dummy_end_congratulations") ==
+                  "end_congratulations.tga",
+              "ENDROLL overrides dummy_end_congratulations -> end_congratulations.tga");
+        check(end_gpu_mock.resolve_texture_filename(
+                  session.ending().endroll_scene(), "dummy_end_staff1") == "end_staff1.tga",
+              "ENDROLL overrides dummy_end_staff1 -> end_staff1.tga");
+        auto& es = session.ending().endroll_scene();
+        es.update_world_matrices(osaka::game::EndingSequence::compute_root_matrix(640, 640));
+        const auto evp = osaka::game::EndingSequence::compute_ui_view_proj(640, 640);
+        const auto bg_b = project_scene_ndc(es, evp, "backgroundEndRollShape");
+        check(bg_b.inside_frustum(),
+              "ENDROLL backgroundEndRollShape projects strictly inside NDC [-1,1]");
+    }
 
     for (int i = 0; i < 30; ++i) {
         session.update(1.0f / 30.0f, room_scene, &audio);
