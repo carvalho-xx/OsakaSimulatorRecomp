@@ -41,7 +41,7 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr const char* kAppTitle = "Osaka Simulator";
-constexpr const char* kAppVersion = "1.0.0";
+constexpr const char* kAppVersion = "1.0.1";
 
 void print_usage(const char* argv0) {
     std::printf(
