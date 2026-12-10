@@ -49,6 +49,13 @@ std::span<const ItemDef> item_catalog();
 
 const ItemDef* find_item_def(std::string_view id);
 
+// Hides all 36 OSAKA.hgm accessory nodes (headAcce, muneAcce, koshiAcce, etonaBraceletL/R,
+// capNeneko, and osageChiyoR/L) matching Osaka_HideAllAccessories (VA 0x0044CA50).
+void hide_all_accessory_nodes(osaka::render::HgSceneState& osaka_scene);
+
+// Returns true if the outfit uses a Hirahira dynamic cloth mesh (DYNAMICSCLOTHPINK/BLUE).
+bool is_dynamic_cloth_outfit(const ItemDef* outfit);
+
 class InventoryState {
 public:
     InventoryState();

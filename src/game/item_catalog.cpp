@@ -27,7 +27,7 @@ constexpr ItemDef kItemCatalog[85] = {
     {"clothAzmanga",     "Azumanga Uniform",    ItemCategory::Outfit,    2800, "osaka_skinAzmanga.tga",          "osaka_armAzmanga.tga",         "osaka_legAzmanga.tga",        "osaka_skinNeck.tga",            nullptr, "MINISKIRT",         "clothAzmanga.tga",     nullptr, "tv_item69_azmanga.tga",        "clothR_azmanga.tga"},
     {"clothBlue",        "Blue Dress",          ItemCategory::Outfit,    2200, "osaka_skinBody.tga",             "osaka_skinArm.tga",            "osaka_skinLeg.tga",           "osaka_skinNeck.tga",            nullptr, "DYNAMICSCLOTHBLUE", "clothBlue.tga",        nullptr, "tv_item57_blueCloth.tga",      "clothR_clothBlue.tga"},
     {"clothCheerLeader", "Cheerleader",         ItemCategory::Outfit,    3500, "osaka_skinCheerLeader.tga",      "osaka_armCheerLeader.tga",     "osaka_legCheerLeader.tga",    "osaka_neckCheerLeader.tga",     nullptr, "MINISKIRT",         "clothCheerLeader.tga", nullptr, "tv_item66_cheerLeader.tga",    "clothR_cheerLeader.tga"},
-    {"clothDefault",     "Default Outfit",      ItemCategory::Outfit,       0, "osaka_skinBody.tga",             "osaka_skinArm.tga",            "osaka_skinLeg.tga",           "osaka_skinNeck.tga",            nullptr, "DYNAMICSCLOTHPINK", "clothPink.tga",        nullptr, "tv_item57_blueCloth.tga",      "clothR_clothPink.tga"},
+    {"clothDefault",     "Default Outfit",      ItemCategory::Outfit,       0, "osaka_skinBody.tga",             "osaka_skinArm.tga",            "osaka_skinLeg.tga",           "osaka_skinNeck.tga",            nullptr, "CLOTH",             nullptr,                nullptr, "tv_item57_blueCloth.tga",      "clothR_clothPink.tga"},
     {"clothHatan",       "Hatan Outfit",        ItemCategory::Outfit,    3000, "osaka_skinHatan.tga",            "osaka_armHatan.tga",           "osaka_legHatan.tga",          "osaka_neckHatan.tga",           nullptr, "MINISKIRT",         "clothHatan.tga",       nullptr, "tv_item68_hatan.tga",          "clothR_hatan.tga"},
     {"clothPink",        "Pink Dress",          ItemCategory::Outfit,    2200, "osaka_skinBody.tga",             "osaka_skinArm.tga",            "osaka_skinLeg.tga",           "osaka_skinNeck.tga",            nullptr, "DYNAMICSCLOTHPINK", "clothPink.tga",        nullptr, "tv_item59_orangeCloth.tga",    "clothR_clothPink.tga"},
     {"clothPink2",       "Orange Dress",        ItemCategory::Outfit,    2400, "osaka_skinBody.tga",             "osaka_skinArm.tga",            "osaka_skinLeg.tga",           "osaka_skinNeck.tga",            nullptr, "DYNAMICSCLOTHPINK", "clothOrange.tga",      nullptr, "tv_item59_orangeCloth.tga",    "clothR_clothOrange.tga"},
@@ -48,7 +48,7 @@ constexpr ItemDef kItemCatalog[85] = {
     {"flypanB",          "Frying Pan",          ItemCategory::RoomItem,  1800, nullptr, nullptr, nullptr, nullptr, nullptr,            nullptr,              nullptr,                "FLYPANB",        "tv_item29_flypanB.tga",        nullptr},
     {"furin",            "Wind Chime",          ItemCategory::RoomItem,  1600, nullptr, nullptr, nullptr, nullptr, nullptr,            nullptr,              nullptr,                "FURIN",          "tv_item45_furin.tga",          nullptr},
     {"greenCap",         "Green Cap",           ItemCategory::Accessory, 1200, nullptr, nullptr, nullptr, nullptr, "capGreenBeret",    nullptr,              nullptr,                nullptr,          "tv_item60_capGreenBeret.tga",  nullptr},
-    {"haibane",          "Haibane Outfit",      ItemCategory::Outfit,    3600, "osaka_skinBody.tga",             "osaka_skinArm.tga",            "osaka_skinLeg.tga",           "osaka_skinNeck.tga",            nullptr, "DYNAMICSCLOTHBLUE", "clothBlue.tga",        nullptr, "tv_item26_angelWing.tga",      "clothR_clothBlue.tga"},
+    {"haibane",          "Haibane Wings",       ItemCategory::Accessory, 3600, nullptr, nullptr, nullptr, nullptr, "angelWing",        nullptr,              nullptr,                nullptr,          "tv_item26_angelWing.tga",      nullptr},
     {"haibaneRing",      "Haibane Halo",        ItemCategory::Accessory, 2200, nullptr, nullptr, nullptr, nullptr, "angelRing",        nullptr,              nullptr,                nullptr,          "tv_item25_angelRing.tga",      nullptr},
     {"helmetCap",        "Helmet",              ItemCategory::Accessory, 1600, nullptr, nullptr, nullptr, nullptr, "capHelmet",        nullptr,              nullptr,                nullptr,          "tv_item44_capHelmet.tga",      nullptr},
     {"henshinBelt",      "Henshin Belt",        ItemCategory::Accessory, 2400, nullptr, nullptr, nullptr, nullptr, "henshinBelt",      nullptr,              nullptr,                nullptr,          "tv_item81_henshinBelt.tga",    nullptr},
@@ -112,6 +112,31 @@ const ItemDef* find_item_def(std::string_view id) {
         }
     }
     return nullptr;
+}
+
+void hide_all_accessory_nodes(osaka::render::HgSceneState& osaka_scene) {
+    // Matches Osaka_HideAllAccessories (VA 0x0044CA50): keep container transforms visible,
+    // hide every individual accessory mesh/transform node so none start visible or stack.
+    osaka_scene.set_node_visible_override("headAcce", true);
+    osaka_scene.set_node_visible_override("muneAcce", true);
+    osaka_scene.set_node_visible_override("koshiAcce", true);
+    osaka_scene.set_node_visible_override("osageChiyoR", false);
+    osaka_scene.set_node_visible_override("osageChiyoL", false);
+    osaka_scene.set_node_visible_override("capNeneko", false);
+    osaka_scene.set_node_visible_override("angelWing", false);
+    for (const auto& def : kItemCatalog) {
+        if (def.accessory_node != nullptr) {
+            osaka_scene.set_node_visible_override(def.accessory_node, false);
+        }
+    }
+}
+
+bool is_dynamic_cloth_outfit(const ItemDef* outfit) {
+    if (outfit == nullptr || outfit->outfit_model == nullptr) {
+        return false;
+    }
+    const std::string_view key(outfit->outfit_model);
+    return key == "DYNAMICSCLOTHPINK" || key == "DYNAMICSCLOTHBLUE";
 }
 
 InventoryState::InventoryState() : counts_(85u, 0) {
@@ -302,11 +327,17 @@ const ItemDef* InventoryState::equipped_outfit() const {
     if (equipped_outfit_idx_ < 0 || equipped_outfit_idx_ >= 85) {
         return nullptr;
     }
+    if (counts_[static_cast<size_t>(equipped_outfit_idx_)] <= 0) {
+        return nullptr;
+    }
     return &kItemCatalog[static_cast<size_t>(equipped_outfit_idx_)];
 }
 
 const ItemDef* InventoryState::equipped_accessory() const {
     if (equipped_accessory_idx_ < 0 || equipped_accessory_idx_ >= 85) {
+        return nullptr;
+    }
+    if (counts_[static_cast<size_t>(equipped_accessory_idx_)] <= 0) {
         return nullptr;
     }
     return &kItemCatalog[static_cast<size_t>(equipped_accessory_idx_)];
@@ -380,20 +411,16 @@ void InventoryState::apply_equipment_visuals(osaka::render::HgSceneState& osaka_
         }
     }
 
-    // Keep parent accessory containers visible, and hide every individual accessory node
-    // except the currently equipped accessory (plus angelWing when Haibane outfit is worn).
-    osaka_scene.set_node_visible_override("headAcce", true);
-    osaka_scene.set_node_visible_override("muneAcce", true);
-    osaka_scene.set_node_visible_override("koshiAcce", true);
-    osaka_scene.set_node_visible_override("angelWing",
-                                          outfit != nullptr && std::string_view(outfit->id) == "haibane");
+    // Hide every individual accessory node first (VA 0x0044CA50), then enable ONLY the
+    // currently equipped owned accessory (plus osageChiyoR/L children for chiyoMimi, VA 0x00445630).
+    hide_all_accessory_nodes(osaka_scene);
 
     const ItemDef* acce = equipped_accessory();
-    for (const auto& def : kItemCatalog) {
-        if (def.accessory_node != nullptr) {
-            const bool show = (acce != nullptr && acce->accessory_node != nullptr &&
-                               std::string_view(def.accessory_node) == acce->accessory_node);
-            osaka_scene.set_node_visible_override(def.accessory_node, show);
+    if (acce != nullptr && acce->accessory_node != nullptr && is_owned(acce->id)) {
+        osaka_scene.set_node_visible_override(acce->accessory_node, true);
+        if (std::string_view(acce->accessory_node) == "osageChiyo") {
+            osaka_scene.set_node_visible_override("osageChiyoR", true);
+            osaka_scene.set_node_visible_override("osageChiyoL", true);
         }
     }
 }

@@ -108,8 +108,9 @@ public:
     void set_node_current_rotation(std::string_view name, float rx, float ry, float rz);
     void set_node_current_scale(std::string_view name, float sx, float sy, float sz);
 
-    // Returns the world-space translation of a node (or {0,0,0} if not found).
+    // Returns the world-space translation/matrix of a node (or zero/identity if not found).
     Vec3 node_world_position(std::string_view name) const;
+    Mat4 node_world_matrix(std::string_view name) const;
     Vec3 node_rest_translation(std::string_view name) const;
 
 private:

@@ -423,6 +423,14 @@ Vec3 HgSceneState::node_world_position(std::string_view name) const {
     return {w.m[3][0], w.m[3][1], w.m[3][2]};
 }
 
+Mat4 HgSceneState::node_world_matrix(std::string_view name) const {
+    const int idx = find_node(name);
+    if (idx < 0) {
+        return mat4_identity();
+    }
+    return nodes_[static_cast<size_t>(idx)].world;
+}
+
 Vec3 HgSceneState::node_rest_translation(std::string_view name) const {
     const int idx = find_node(name);
     if (idx < 0) {

@@ -18,9 +18,10 @@
 namespace osaka::game {
 
 struct PropAsset {
-    std::string item_id;    // Logical item ID in tsu_han.dat (e.g. "chair", "kotatsu")
-    std::string model_key;  // Key in model00.bin (e.g. "CHAIR", "KOTATSU")
-    bool permanent_in_room = true; // True = placed furniture when owned; False = shown only during routine
+    std::string item_id;        // Logical item ID in tsu_han.dat (e.g. "chair", "kotatsu")
+    std::string model_key;      // Key in model00.bin (e.g. "CHAIR", "KOTATSU")
+    std::string init_node_name; // Authoritative <item>Init transform node name in model00.bin
+    bool permanent_in_room = true; // Derived from <item>Init rest_visible in .hgm (18 permanent, 5 handheld)
     bool visible_now = false;
     osaka::render::HgSceneState scene;
     osaka::render::HgGpuModel gpu;
@@ -62,12 +63,14 @@ public:
                          const osaka::render::LightParams& light) const;
 
     // Renders Osaka's currently equipped 3D outfit mesh (from model04.bin) skinned to osaka_scene.
+    // Respects HirahiraMode (FUN_0044D510): when false, dynamic cloth dresses fall back to static CLOTH.
     void draw_osaka_outfit(const osaka::gl::Functions& gl,
                            osaka::render::HgRenderer& renderer,
                            const InventoryState& inventory,
                            const osaka::render::HgSceneState& osaka_scene,
                            const osaka::render::Mat4& view_proj,
-                           const osaka::render::LightParams& light);
+                           const osaka::render::LightParams& light,
+                           bool hirahira_mode = true);
 
     const PropAsset* find_prop(std::string_view item_id) const;
     PropAsset* find_prop(std::string_view item_id);

@@ -27,7 +27,7 @@ constexpr RoutineDef kOsakaRoutines[] = {
     {"chair",      "chair",      "OSAKACHAIRDOWN00",       "OSAKACHAIR00",       "OSAKACHAIRUP00",       "chair0",       1, 2},
     {"chairRide",  "chair",      "OSAKACHAIRRIDEON00",     "OSAKACHAIRRIDE00",   "OSAKACHAIRRIDEOFF00",  "chair1",       1, 1},
     {"kotatsu",    "kotatsu",    "OSAKAKOTATSUIN00",       "OSAKAKOTATSU00",     "OSAKAKOTATSUOUT00",    nullptr,        1, 2},
-    {"watchTV",    "tv",         "OSAKATVDOWN00",          "OSAKATVNEW00",       "OSAKATVUP00",          "chime",        1, 2},
+    {"watchTV",    "tv",         nullptr,                  "OSAKATVDOWN00",      "OSAKATVUP00",          "chime",        1, 1},
     {"sleep",      nullptr,      "OSAKASLEEPIN00",         "OSAKASLEEP00",       "OSAKASLEEPOUT00",      nullptr,        1, 2},
     {"iceCream",   "iceCream",   "OSAKAEATDOWN00",         "OSAKAICECREAM00",    "OSAKAEATUP00",         nullptr,        1, 2},
     {"milk",       "milk",       "OSAKAEATDOWN00",         "OSAKAMILK00",        "OSAKAEATUP01",         nullptr,        1, 2},
@@ -85,6 +85,19 @@ std::span<const RoutineDef> osaka_routines() {
     return std::span<const RoutineDef>(kOsakaRoutines);
 }
 
+bool is_routine_unlocked(const RoutineDef& routine, const InventoryState& inventory) {
+    if (routine.required_item != nullptr && !inventory.is_owned(routine.required_item)) {
+        return false;
+    }
+    // Matches FUN_0044E4B0: eating iceCream/milk at the table requires kotatsu + reizouko,
+    // so Osaka never kneels at an empty center floor without a kotatsu.
+    const std::string_view id(routine.id);
+    if (id == "iceCream" || id == "milk") {
+        return inventory.is_owned("kotatsu") && inventory.is_owned("reizouko");
+    }
+    return true;
+}
+
 bool OsakaController::init(const osaka::assets::BinArchive& model04,
                            const osaka::assets::BinArchive& anim00,
                            std::string* error_out) {
@@ -111,9 +124,10 @@ bool OsakaController::init(const osaka::assets::BinArchive& model04,
     }
 
     scene_.init_from_file(std::move(osaka_file));
-    // Matches Osaka_Init (VA 0x0042E5B7): osakaRoot uniform scale 16.66f.
+    // Matches Osaka_Init (VA 0x0042E5B7): osakaRoot uniform scale 16.66f,
+    // and Osaka_HideAllAccessories (VA 0x0044CA50): all 36 accessories start hidden.
     scene_.set_node_rest_scale("osakaRoot", 16.66f, 16.66f, 16.66f);
-    scene_.set_node_visible_override("headAcce", false);
+    hide_all_accessory_nodes(scene_);
     scene_.update_world_matrices();
 
     // Preload walk cycle used between furniture routines (Osaka_QueueWalkToPoint VA 0x0044C630).
@@ -124,7 +138,7 @@ bool OsakaController::init(const osaka::assets::BinArchive& model04,
 
     face_index_ = 1;
     completed_routines_ = 0;
-    return start_routine("chair", nullptr, /*immediate=*/true, /*avoid_kotatsu=*/true);
+    return start_routine("stand", nullptr, /*immediate=*/true, /*avoid_kotatsu=*/false);
 }
 
 const osaka::hg::HgFile* OsakaController::get_or_load_anim(const char* anim_key,
@@ -312,7 +326,20 @@ void OsakaController::apply_current_pose() {
         scene_.set_node_current_rotation("osakaRoot", 0.0f, walk_yaw_, 0.0f);
     } else if (current_anim_ != nullptr) {
         scene_.apply_animation(*current_anim_, anim_frame_, false);
-        if (use_custom_root_) {
+        if (current_routine_ != nullptr && std::string_view(current_routine_->id) == "segway" &&
+            phase_ == RoutinePhase::Loop) {
+            // OSAKASEGWAY04 spins in place around (0,0,0); anchor it cleanly atop segwayInit
+            // (386.8, 251.8) with +pi/2 yaw offset so there is zero 427-unit teleport from Enter.
+            const int root_idx = scene_.find_node("osakaRoot");
+            float anim_root_y = 0.0f;
+            float anim_root_ry = 0.0f;
+            if (root_idx >= 0) {
+                anim_root_y = scene_.nodes()[static_cast<size_t>(root_idx)].cur_t[1];
+                anim_root_ry = scene_.nodes()[static_cast<size_t>(root_idx)].cur_r[1];
+            }
+            scene_.set_node_current_translation("osakaRoot", 386.8f, anim_root_y, 251.8f);
+            scene_.set_node_current_rotation("osakaRoot", 0.0f, anim_root_ry + (kPi * 0.5f), 0.0f);
+        } else if (use_custom_root_) {
             const int root_idx = scene_.find_node("osakaRoot");
             float anim_root_y = 0.0f;
             if (root_idx >= 0) {
@@ -459,20 +486,55 @@ bool OsakaController::start_routine(std::string_view routine_id,
     return enter_target_routine_action(audio, /*snap_pose=*/immediate);
 }
 
+bool OsakaController::start_routine_if_unlocked(std::string_view routine_id,
+                                                const InventoryState& inventory,
+                                                osaka::audio::SoundManager* audio,
+                                                bool immediate) {
+    for (const auto& r : kOsakaRoutines) {
+        if (r.id == routine_id) {
+            if (!is_routine_unlocked(r, inventory)) {
+                return false;
+            }
+            return start_routine(routine_id, audio, immediate, inventory.is_owned("kotatsu"));
+        }
+    }
+    return false;
+}
+
+void OsakaController::sync_with_inventory(const InventoryState& inventory,
+                                          osaka::audio::SoundManager* audio) {
+    const bool has_kotatsu = inventory.is_owned("kotatsu");
+    if (current_routine_ != nullptr && is_routine_unlocked(*current_routine_, inventory)) {
+        return;
+    }
+    if (inventory.is_owned("chair")) {
+        start_routine("chair", audio, /*immediate=*/true, has_kotatsu);
+    } else {
+        start_routine("stand", audio, /*immediate=*/true, has_kotatsu);
+    }
+}
+
 const RoutineDef* OsakaController::choose_next_routine(const InventoryState& inventory,
                                                        std::mt19937& rng) const {
     std::vector<const RoutineDef*> candidates;
     candidates.reserve(std::size(kOsakaRoutines));
     for (const auto& r : kOsakaRoutines) {
-        if (r.required_item == nullptr || inventory.is_owned(r.required_item)) {
-            if (current_routine_ != nullptr && &r == current_routine_ && candidates.size() > 1u) {
-                continue;
-            }
+        if (is_routine_unlocked(r, inventory)) {
             candidates.push_back(&r);
         }
     }
+    if (candidates.size() > 1u && current_routine_ != nullptr) {
+        candidates.erase(
+            std::remove(candidates.begin(), candidates.end(), current_routine_),
+            candidates.end());
+    }
     if (candidates.empty()) {
-        return &kOsakaRoutines[0];
+        for (const auto& r : kOsakaRoutines) {
+            if (std::string_view(r.id) == "stand") {
+                return &r;
+            }
+        }
+        return &kOsakaRoutines[std::size(kOsakaRoutines) - 1u];
     }
     std::uniform_int_distribution<size_t> dist(0, candidates.size() - 1u);
     return candidates[dist(rng)];
@@ -482,7 +544,7 @@ void OsakaController::advance_phase(const InventoryState& inventory,
                                     std::mt19937& rng,
                                     osaka::audio::SoundManager* audio) {
     if (current_routine_ == nullptr) {
-        start_routine("chair", audio, /*immediate=*/true, inventory.is_owned("kotatsu"));
+        sync_with_inventory(inventory, audio);
         return;
     }
 

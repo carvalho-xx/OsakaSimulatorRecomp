@@ -43,6 +43,10 @@ struct RoutineDef {
 
 std::span<const RoutineDef> osaka_routines();
 
+// Returns true iff all required RoomItems for `routine` are owned in `inventory`
+// (matches FUN_0044E4B0 gating, e.g. iceCream/milk also require kotatsu + reizouko).
+bool is_routine_unlocked(const RoutineDef& routine, const InventoryState& inventory);
+
 class OsakaController {
 public:
     // Authentic MotionPlayer rate (VA 0x00402170, _DAT_00505300 = 0.06f frames/ms = 60 fps).
@@ -62,6 +66,16 @@ public:
                        osaka::audio::SoundManager* audio = nullptr,
                        bool immediate = false,
                        bool avoid_kotatsu = true);
+
+    // Starts a routine only if unlocked in `inventory`; returns false without changing state otherwise.
+    bool start_routine_if_unlocked(std::string_view routine_id,
+                                   const InventoryState& inventory,
+                                   osaka::audio::SoundManager* audio = nullptr,
+                                   bool immediate = false);
+
+    // Ensures Osaka's active routine is unlocked in `inventory` (e.g. after load or Reset Save).
+    void sync_with_inventory(const InventoryState& inventory,
+                             osaka::audio::SoundManager* audio = nullptr);
 
     // Advances walk locomotion, pose cross-fading, Enter->(Away)->Loop->Exit transitions,
     // updates maruKage shadow, and selects a new autonomous routine when complete.
