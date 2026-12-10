@@ -94,6 +94,11 @@ target_link_libraries(test_engine_ui
         osaka_warnings
 )
 
+if(WIN32 AND TARGET SDL2::SDL2main)
+    target_link_libraries(test_platform PRIVATE SDL2::SDL2main)
+    target_link_libraries(test_engine_ui PRIVATE SDL2::SDL2main)
+endif()
+
 add_test(
     NAME engine_ui_unit
     COMMAND $<TARGET_FILE:test_engine_ui>
