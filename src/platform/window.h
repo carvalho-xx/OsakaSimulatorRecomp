@@ -35,6 +35,43 @@ enum class WindowDragMode : uint8_t {
     ClipperBorder = 2, // Only outer ring outside inner circle draggable (VA 0x00459BF0)
 };
 
+enum class WindowHitTestResult : uint8_t {
+    Normal = 0,    // Click is delivered to the application (SDL mouse events)
+    Draggable = 1, // Click is consumed by the window manager to move the window
+};
+
+// Snapshot of every flag that drives SDL_SetWindowHitTest, kept as plain data so the
+// decision can be unit-tested without an SDL window.
+struct WindowHitTestState {
+    WindowDragMode drag_mode = WindowDragMode::FullWindow;
+    bool fullscreen = false;
+    bool fix_mode = false;
+    bool clipper_active = false;
+    // True while a modal UI overlay (CONFIGMENU, TSU_HANTV, Ending) needs every left click.
+    bool ui_modal_active = false;
+};
+
+// Pure hit-test decision used by the SDL callback (App_System_HitTestCursor VA 0x00459BF0).
+// ClipperBorder only drags inside the outer ring of an active shaped Clipper window; in the
+// standard bordered Window mode the title bar handles dragging, so the client area stays
+// Normal and left clicks reach CONFIGMENU / TSU_HANTV / Manual Camera.
+WindowHitTestResult resolve_window_hit_test(const WindowHitTestState& state,
+                                            int32_t x,
+                                            int32_t y,
+                                            int32_t window_w,
+                                            int32_t window_h);
+
+// Maps SDL mouse coordinates (window points) to drawable pixels used by glViewport and UI
+// picking. They differ on HiDPI displays / scaled compositors.
+void map_window_point_to_drawable(float win_x,
+                                  float win_y,
+                                  int window_w,
+                                  int window_h,
+                                  int drawable_w,
+                                  int drawable_h,
+                                  float& out_x,
+                                  float& out_y);
+
 class PlatformWindow {
 public:
     PlatformWindow() = default;
@@ -66,6 +103,7 @@ public:
     void swap_buffers();
 
     void drawable_size(int& out_w, int& out_h) const;
+    void window_size(int& out_w, int& out_h) const;
     void window_position(int& out_x, int& out_y) const;
     void set_position(int x, int y);
     void move_by(int dx, int dy);
@@ -76,6 +114,10 @@ public:
     bool set_topmost(bool topmost);
     void set_fix_mode(bool fixed);
     void set_drag_mode(WindowDragMode mode);
+    // While true, the client area never acts as a drag handle (modal UI owns the mouse).
+    void set_ui_modal_active(bool active) { ui_modal_active_ = active; }
+    bool ui_modal_active() const { return ui_modal_active_; }
+    WindowHitTestState hit_test_state() const;
     void set_msaa_samples(int samples);
     void set_window_size(int width, int height);
     void set_title(const char* title);
@@ -113,6 +155,7 @@ private:
     bool fullscreen_ = false;
     bool fix_mode_ = false;
     WindowDragMode drag_mode_ = WindowDragMode::FullWindow;
+    bool ui_modal_active_ = false;
 
     std::string title_;
     AppConfig current_cfg_{};

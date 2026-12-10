@@ -12,6 +12,7 @@
 #include "hg/hg_loader.h"
 #include "platform/config.h"
 #include "platform/save_data.h"
+#include "platform/window.h"
 #include "render/hg_renderer.h"
 #include "ui/bitmap_font.h"
 #include "ui/config_menu.h"
@@ -287,6 +288,98 @@ void test_font_and_ui_unit() {
     }
 }
 
+// Regression: after switching to bordered Window mode (window_mode=1) via
+// PlatformWindow::reconfigure(), the ClipperBorder hit-test fell back to SDL_HITTEST_DRAGGABLE
+// for the whole client area, so the WM swallowed every left click and CONFIGMENU options
+// could not be clicked (right-click still opened the menu).
+void test_window_mode_config_menu_input_unit() {
+    using osaka::platform::WindowDragMode;
+    using osaka::platform::WindowHitTestResult;
+    using osaka::platform::WindowHitTestState;
+    using osaka::platform::resolve_window_hit_test;
+
+    osaka::platform::AppConfig cfg = osaka::platform::AppConfig::defaults();
+    cfg.window_mode = static_cast<int32_t>(osaka::platform::WindowMode::Window);
+    for (int32_t preset = 0; preset < 3; ++preset) {
+        cfg.window_config = preset;
+        const int32_t w = cfg.window_width();
+        const int32_t h = cfg.window_height();
+
+        // State produced by main.cpp: ClipperBorder drag mode, no shaped window in Window mode.
+        WindowHitTestState st;
+        st.drag_mode = WindowDragMode::ClipperBorder;
+        st.clipper_active = false;
+        st.fullscreen = false;
+        st.fix_mode = false;
+
+        // Every client-area point (center, corners, panel edge) must reach the application.
+        const int32_t pts[][2] = {{w / 2, h / 2}, {2, 2}, {w - 3, h - 3}, {w / 2 + 150, h / 2}};
+        for (const auto& p : pts) {
+            st.ui_modal_active = false;
+            if (resolve_window_hit_test(st, p[0], p[1], w, h) != WindowHitTestResult::Normal) {
+                fail("Window mode preset " + std::to_string(preset) +
+                     ": client area hit-test is Draggable (left click swallowed by WM)");
+            }
+            st.ui_modal_active = true;
+            if (resolve_window_hit_test(st, p[0], p[1], w, h) != WindowHitTestResult::Normal) {
+                fail("Window mode preset " + std::to_string(preset) +
+                     ": hit-test Draggable while CONFIGMENU modal is open");
+            }
+        }
+
+        // Panel center must still map to UI origin in the reconfigured viewport.
+        float ux = 1.0f;
+        float uy = 1.0f;
+        osaka::ui::ConfigMenuController::screen_to_ui(
+            static_cast<float>(w) * 0.5f, static_cast<float>(h) * 0.5f, w, h, ux, uy);
+        if (std::fabs(ux) > 1e-3f || std::fabs(uy) > 1e-3f) {
+            fail("screen_to_ui center mismatch after Window reconfigure preset " +
+                 std::to_string(preset));
+        }
+    }
+
+    // Shaped Clipper window keeps border dragging, but a modal CONFIGMENU overrides it.
+    WindowHitTestState clip;
+    clip.drag_mode = WindowDragMode::ClipperBorder;
+    clip.clipper_active = true;
+    if (resolve_window_hit_test(clip, 20, 320, 640, 640) != WindowHitTestResult::Draggable ||
+        resolve_window_hit_test(clip, 320, 320, 640, 640) != WindowHitTestResult::Normal) {
+        fail("Clipper border hit-test regression");
+    }
+    clip.ui_modal_active = true;
+    if (resolve_window_hit_test(clip, 20, 320, 640, 640) != WindowHitTestResult::Normal) {
+        fail("Clipper border still draggable while CONFIGMENU modal is open");
+    }
+
+    // Fullscreen / FixMode never drag; FullWindow drags only without a modal.
+    WindowHitTestState fw;
+    fw.drag_mode = WindowDragMode::FullWindow;
+    if (resolve_window_hit_test(fw, 10, 10, 640, 480) != WindowHitTestResult::Draggable) {
+        fail("FullWindow drag mode should be Draggable");
+    }
+    fw.ui_modal_active = true;
+    if (resolve_window_hit_test(fw, 10, 10, 640, 480) != WindowHitTestResult::Normal) {
+        fail("FullWindow drag mode must yield to modal UI");
+    }
+    fw.ui_modal_active = false;
+    fw.fix_mode = true;
+    if (resolve_window_hit_test(fw, 10, 10, 640, 480) != WindowHitTestResult::Normal) {
+        fail("FixMode must disable window dragging");
+    }
+
+    // HiDPI: window points -> drawable pixels.
+    float dx = 0.0f;
+    float dy = 0.0f;
+    osaka::platform::map_window_point_to_drawable(320.0f, 240.0f, 640, 480, 1280, 960, dx, dy);
+    if (std::fabs(dx - 640.0f) > 1e-3f || std::fabs(dy - 480.0f) > 1e-3f) {
+        fail("map_window_point_to_drawable HiDPI scaling mismatch");
+    }
+    osaka::platform::map_window_point_to_drawable(100.0f, 50.0f, 640, 480, 640, 480, dx, dy);
+    if (std::fabs(dx - 100.0f) > 1e-3f || std::fabs(dy - 50.0f) > 1e-3f) {
+        fail("map_window_point_to_drawable identity mismatch");
+    }
+}
+
 void test_real_cloth_font_and_ui_assets(const fs::path& data_dir) {
     std::string err;
     osaka::assets::BinArchive model01;
@@ -397,6 +490,49 @@ void test_real_cloth_font_and_ui_assets(const fs::path& data_dir) {
         if (close_act != osaka::ui::ConfigMenuAction::Closed || menu.is_open()) {
             fail("ConfigMenuController close click failed");
         }
+
+        // Regression: reopen after switching to Window mode + each preset (reconfigure) and
+        // click options through the same window->drawable mapping used by main.cpp.
+        cfg.window_mode = static_cast<int32_t>(osaka::platform::WindowMode::Window);
+        for (int32_t preset = 0; preset < 3; ++preset) {
+            cfg.window_config = preset;
+            const int w = cfg.window_width();
+            const int h = cfg.window_height();
+            osaka::platform::WindowHitTestState st;
+            st.drag_mode = osaka::platform::WindowDragMode::ClipperBorder;
+            st.ui_modal_active = true;
+            menu.open(&audio);
+            for (int idx = 0; idx < 2; ++idx) {
+                const auto& r = menu.sound_toggle_rect(idx);
+                const float scale = osaka::ui::ConfigMenuController::compute_ui_scale(w, h);
+                const float sx = static_cast<float>(w) * 0.5f + (r.x0 + r.x1) * 0.5f * scale;
+                const float sy = static_cast<float>(h) * 0.5f + (r.y0 + r.y1) * 0.5f * scale;
+                if (osaka::platform::resolve_window_hit_test(
+                        st, static_cast<int32_t>(sx), static_cast<int32_t>(sy), w, h) !=
+                    osaka::platform::WindowHitTestResult::Normal) {
+                    fail("Window mode: CONFIGMENU sound option click consumed by window drag");
+                }
+                float px = 0.0f;
+                float py = 0.0f;
+                osaka::platform::map_window_point_to_drawable(sx, sy, w, h, w, h, px, py);
+                cfg.sound_mode = 1 - idx;
+                const auto a = menu.handle_click(px, py, w, h, true, false, cfg, nullptr);
+                if (a != osaka::ui::ConfigMenuAction::ConfigChanged || cfg.sound_mode != idx) {
+                    fail("Window mode preset " + std::to_string(preset) +
+                         ": CONFIGMENU sound option click not applied");
+                }
+            }
+            const auto& rc = menu.close_button_rect();
+            const float scale = osaka::ui::ConfigMenuController::compute_ui_scale(w, h);
+            const auto ca = menu.handle_click(
+                static_cast<float>(w) * 0.5f + (rc.x0 + rc.x1) * 0.5f * scale,
+                static_cast<float>(h) * 0.5f + (rc.y0 + rc.y1) * 0.5f * scale,
+                w, h, true, false, cfg, nullptr);
+            if (ca != osaka::ui::ConfigMenuAction::Closed || menu.is_open()) {
+                fail("Window mode preset " + std::to_string(preset) +
+                     ": CONFIGMENU close click failed");
+            }
+        }
     }
 
     // 4. Validate ScreenSaverController and TvHudController on real assets.
@@ -446,6 +582,7 @@ int main(int argc, char* argv[]) {
     test_cloth_unit();
     test_camera_and_raycast_unit();
     test_font_and_ui_unit();
+    test_window_mode_config_menu_input_unit();
 
     if (!data_dir.empty()) {
         if (fs::exists(data_dir)) {

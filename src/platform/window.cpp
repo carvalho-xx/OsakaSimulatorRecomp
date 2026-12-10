@@ -41,6 +41,45 @@ std::vector<int> build_msaa_fallback_chain(int requested_samples) {
     return chain;
 }
 
+WindowHitTestResult resolve_window_hit_test(const WindowHitTestState& state,
+                                            int32_t x,
+                                            int32_t y,
+                                            int32_t window_w,
+                                            int32_t window_h) {
+    if (state.fullscreen || state.fix_mode || state.ui_modal_active ||
+        state.drag_mode == WindowDragMode::None) {
+        return WindowHitTestResult::Normal;
+    }
+    if (state.drag_mode == WindowDragMode::ClipperBorder) {
+        // Bordered Window mode (or Clipper fallback without a shape) keeps the WM title bar
+        // for dragging: making the whole client area draggable would swallow every left
+        // click before SDL can deliver it to CONFIGMENU / TSU_HANTV / Manual Camera.
+        if (!state.clipper_active) {
+            return WindowHitTestResult::Normal;
+        }
+        return clipper_is_drag_border(x, y, window_w, window_h) ? WindowHitTestResult::Draggable
+                                                                : WindowHitTestResult::Normal;
+    }
+    return WindowHitTestResult::Draggable;
+}
+
+void map_window_point_to_drawable(float win_x,
+                                  float win_y,
+                                  int window_w,
+                                  int window_h,
+                                  int drawable_w,
+                                  int drawable_h,
+                                  float& out_x,
+                                  float& out_y) {
+    if (window_w <= 0 || window_h <= 0 || drawable_w <= 0 || drawable_h <= 0) {
+        out_x = win_x;
+        out_y = win_y;
+        return;
+    }
+    out_x = win_x * static_cast<float>(drawable_w) / static_cast<float>(window_w);
+    out_y = win_y * static_cast<float>(drawable_h) / static_cast<float>(window_h);
+}
+
 PlatformWindow::~PlatformWindow() {
     destroy();
 }
@@ -281,20 +320,26 @@ SDL_HitTestResult SDLCALL PlatformWindow::sdl_hit_test_callback(SDL_Window* win,
                                                                 const SDL_Point* area,
                                                                 void* data) {
     const auto* self = static_cast<const PlatformWindow*>(data);
-    if (self == nullptr || area == nullptr || self->fullscreen_ || self->fix_mode_) {
+    if (self == nullptr || area == nullptr) {
         return SDL_HITTEST_NORMAL;
     }
-    if (self->drag_mode_ == WindowDragMode::None) {
-        return SDL_HITTEST_NORMAL;
-    }
-    if (self->drag_mode_ == WindowDragMode::ClipperBorder && self->clipper_active_) {
-        int w = 0;
-        int h = 0;
-        SDL_GetWindowSize(win, &w, &h);
-        return clipper_is_drag_border(area->x, area->y, w, h) ? SDL_HITTEST_DRAGGABLE
-                                                              : SDL_HITTEST_NORMAL;
-    }
-    return SDL_HITTEST_DRAGGABLE;
+    int w = 0;
+    int h = 0;
+    SDL_GetWindowSize(win, &w, &h);
+    return resolve_window_hit_test(self->hit_test_state(), area->x, area->y, w, h) ==
+                   WindowHitTestResult::Draggable
+               ? SDL_HITTEST_DRAGGABLE
+               : SDL_HITTEST_NORMAL;
+}
+
+WindowHitTestState PlatformWindow::hit_test_state() const {
+    WindowHitTestState s;
+    s.drag_mode = drag_mode_;
+    s.fullscreen = fullscreen_;
+    s.fix_mode = fix_mode_;
+    s.clipper_active = clipper_active_;
+    s.ui_modal_active = ui_modal_active_;
+    return s;
 }
 
 bool PlatformWindow::apply_clipper_shape(const ClipperMask& mask) {
@@ -371,6 +416,16 @@ void PlatformWindow::drawable_size(int& out_w, int& out_h) const {
         if (out_h <= 0) {
             out_h = 1;
         }
+    }
+}
+
+void PlatformWindow::window_size(int& out_w, int& out_h) const {
+    out_w = 1;
+    out_h = 1;
+    if (window_ != nullptr) {
+        SDL_GetWindowSize(window_, &out_w, &out_h);
+        out_w = std::max(1, out_w);
+        out_h = std::max(1, out_h);
     }
 }
 

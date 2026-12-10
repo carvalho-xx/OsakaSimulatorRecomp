@@ -551,8 +551,21 @@ int main(int argc, char* argv[]) {
         int draw_h = 1;
         window.drawable_size(draw_w, draw_h);
         const float aspect = static_cast<float>(draw_w) / static_cast<float>(draw_h);
-        const float mx = static_cast<float>(input.mouse_x());
-        const float my = static_cast<float>(input.mouse_y());
+        // SDL reports mouse in window points; picking/viewport use drawable pixels.
+        // Re-query every frame so hitboxes follow window.reconfigure(...) resizes.
+        int win_w = 1;
+        int win_h = 1;
+        window.window_size(win_w, win_h);
+        float mx = 0.0f;
+        float my = 0.0f;
+        osaka::platform::map_window_point_to_drawable(static_cast<float>(input.mouse_x()),
+                                                      static_cast<float>(input.mouse_y()),
+                                                      win_w,
+                                                      win_h,
+                                                      draw_w,
+                                                      draw_h,
+                                                      mx,
+                                                      my);
 
         // Modal input priority matching App_System_HitTestCursor (VA 0x00459BF0)
         // and App_System_FrameTick (VA 0x00459880):
@@ -648,6 +661,12 @@ int main(int argc, char* argv[]) {
                 }
             }
         }
+
+        // Modal overlays own every left click: stop the window hit-test from turning the
+        // client area into a WM drag handle on the next poll_events() (App_System_HitTestCursor
+        // VA 0x00459BF0 gives CONFIGMENU/TSU_HANTV priority over window dragging).
+        window.set_ui_modal_active(config_menu.is_open() || session.shop().is_active() ||
+                                   session.ending().is_active());
 
         // Advance simulation.
         if (sim_dt > 0.0f) {
