@@ -26,6 +26,7 @@ public:
     bool is_active() const { return active_; }
     float anim_frame() const { return anim_frame_; }
     const osaka::render::HgSceneState& scene_state() const { return scene_; }
+    osaka::render::HgSceneState& scene_state() { return scene_; }
 
 private:
     osaka::render::HgSceneState scene_;

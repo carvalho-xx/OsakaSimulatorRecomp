@@ -50,10 +50,19 @@ private:
 class EndingSequence {
 public:
     static constexpr float kDefaultEndingDurationSec = 131.50f; // ed_mix_master.wav duration
+    static constexpr float kAnimFps = 60.0f; // MotionPlayer (VA 0x00402170): 8600f / 60 = 143.3s
 
     bool init(const osaka::assets::BinArchive& model03,
               const osaka::assets::BinArchive& animation03,
               std::string* error_out = nullptr);
+
+    // Replaces ENDROLL.hgm's 1x1 dummy_end_*.tga placeholders with real texture03.bin textures
+    // matching Ending_Ctor (VA 0x0041B4F0).
+    static void apply_gpu_texture_overrides(osaka::render::HgGpuModel& endroll_gpu);
+
+    // Orthographic cameraIndi projection & root scaling for ENDROLL.hgm (VA 0x0041B4F0).
+    static osaka::render::Mat4 compute_ui_view_proj(int viewport_w, int viewport_h);
+    static osaka::render::Mat4 compute_root_matrix(int viewport_w, int viewport_h);
 
     // Starts playback of ENDROLL.hga + ed_mix_master.wav (VA 0x0041B4F0).
     bool start(osaka::audio::SoundManager* audio = nullptr, std::string* error_out = nullptr);
@@ -106,6 +115,19 @@ public:
               const osaka::assets::BinArchive& anim01,
               const osaka::assets::BinArchive& anim03,
               std::string* error_out = nullptr);
+
+    // Loads tsu_han.cfg from save_dir/tsu_han.cfg first, falling back read-only to
+    // data_dir/tsu_han.cfg, then defaults.
+    static bool load_config(const std::filesystem::path& data_dir,
+                            const std::filesystem::path& save_dir,
+                            osaka::platform::AppConfig& out_cfg,
+                            std::string* error_out = nullptr);
+
+    // Persists tsu_han.cfg strictly inside save_dir, refusing any write into data_dir.
+    static bool save_config(const std::filesystem::path& data_dir,
+                            const std::filesystem::path& save_dir,
+                            const osaka::platform::AppConfig& cfg,
+                            std::string* error_out = nullptr);
 
     // Loads tsu_han.dat (respecting cfg.clear_mode == 1 to reset progress).
     // Checks save_dir/tsu_han.dat first, then falls back read-only to data_dir/tsu_han.dat.

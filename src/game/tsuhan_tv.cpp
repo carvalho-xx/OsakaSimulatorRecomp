@@ -316,7 +316,8 @@ void TsuHanTVController::update(float dt_seconds,
     }
 
     broadcast_elapsed_ += dt_seconds;
-    anim_frame_ += dt_seconds * 30.0f;
+    // Matches TsuHanTV_Update (VA 0x00425AD0) + MotionPlayer (VA 0x00402170): 60 fps (1920f = 32s).
+    anim_frame_ += dt_seconds * 60.0f;
     preview_spin_rad_ += dt_seconds * 1.2f;
 
     const float dur = is_ending_offer_ ? anim_ending_dur_ : anim_normal_dur_;
@@ -338,7 +339,7 @@ void TsuHanTVController::update(float dt_seconds,
     }
     if (has_tv_tex_) {
         const float tv_tex_frame = (anim_tv_tex_dur_ > 0.0f)
-                                       ? std::fmod(broadcast_elapsed_ * 30.0f, anim_tv_tex_dur_)
+                                       ? std::fmod(broadcast_elapsed_ * 60.0f, anim_tv_tex_dur_)
                                        : 0.0f;
         tv_tex_scene_.reset_to_rest_pose();
         tv_tex_scene_.apply_animation(anim_tv_tex_, tv_tex_frame, true);
@@ -518,14 +519,17 @@ void TsuHanTVController::draw(const osaka::gl::Functions& gl,
                 }
                 return false;
             };
-            // Ensure target accessory and all its ancestors are visible; hide all other meshes.
+            // Ensure target accessory, all its ancestors, AND all its descendants (including
+            // hidden-at-rest sub-transforms like osageChiyoR/osageChiyoL) are visible; hide all other meshes.
             for (int cur = target_idx; cur >= 0; cur = nodes[static_cast<size_t>(cur)].parent_index) {
                 acce_scene.set_node_visible_override(nodes[static_cast<size_t>(cur)].name, true);
             }
             for (size_t i = 0; i < nodes.size(); ++i) {
-                if (nodes[i].mesh_index >= 0) {
-                    acce_scene.set_node_visible_override(
-                        nodes[i].name, is_descendant_of(static_cast<int>(i), target_idx));
+                const bool is_desc = is_descendant_of(static_cast<int>(i), target_idx);
+                if (is_desc) {
+                    acce_scene.set_node_visible_override(nodes[i].name, true);
+                } else if (nodes[i].mesh_index >= 0) {
+                    acce_scene.set_node_visible_override(nodes[i].name, false);
                 }
             }
             acce_scene.update_world_matrices();

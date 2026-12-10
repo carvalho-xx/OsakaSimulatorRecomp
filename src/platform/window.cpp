@@ -453,6 +453,12 @@ bool PlatformWindow::set_topmost(bool topmost) {
     return true;
 }
 
+void PlatformWindow::set_fix_mode(bool fixed) {
+    fix_mode_ = fixed;
+    current_cfg_.fix_mode = fixed ? 1 : 0;
+    install_hit_test();
+}
+
 void PlatformWindow::set_drag_mode(WindowDragMode mode) {
     drag_mode_ = mode;
     install_hit_test();

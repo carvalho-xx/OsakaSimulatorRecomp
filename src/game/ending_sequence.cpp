@@ -119,7 +119,7 @@ bool EndingSequence::init(const osaka::assets::BinArchive& model03,
     smoke_scene_.update_world_matrices();
 
     anim_duration_frames_ = compute_duration_frames(endroll_anim_);
-    const float anim_sec = anim_duration_frames_ / 30.0f;
+    const float anim_sec = anim_duration_frames_ / kAnimFps;
     total_duration_sec_ = std::max(kDefaultEndingDurationSec, anim_sec);
 
     initialized_ = true;
@@ -128,6 +128,33 @@ bool EndingSequence::init(const osaka::assets::BinArchive& model03,
     elapsed_sec_ = 0.0f;
     anim_frame_ = 0.0f;
     return true;
+}
+
+void EndingSequence::apply_gpu_texture_overrides(osaka::render::HgGpuModel& endroll_gpu) {
+    // Matches Ending_Ctor (VA 0x0041B4F0): ENDROLL.hgm embeds 47-byte 1x1 dummy_end_*.tga
+    // placeholders that must be replaced at runtime with the real texture03.bin assets.
+    endroll_gpu.clear_texture_overrides();
+    endroll_gpu.set_texture_override("dummy_end_congratulations", "end_congratulations.tga");
+    endroll_gpu.set_texture_override("dummy_end_gradation", "end_gradation.tga");
+    endroll_gpu.set_texture_override("dummy_end_staff1", "end_staff1.tga");
+    endroll_gpu.set_texture_override("dummy_end_staff2", "end_staff2.tga");
+}
+
+osaka::render::Mat4 EndingSequence::compute_ui_view_proj(int viewport_w, int viewport_h) {
+    const float w = static_cast<float>(std::max(1, viewport_w));
+    const float h = static_cast<float>(std::max(1, viewport_h));
+    return osaka::render::mat4_ortho_ui_gl(w * 100.0f, h * 100.0f);
+}
+
+osaka::render::Mat4 EndingSequence::compute_root_matrix(int viewport_w, int viewport_h) {
+    const float w = static_cast<float>(std::max(1, viewport_w));
+    const float h = static_cast<float>(std::max(1, viewport_h));
+    const float ui_scale = std::min(w / 640.0f, h / 480.0f);
+    const float s = ((ui_scale > 1e-4f) ? ui_scale : 1.0f) * 100.0f;
+    const float tr[3] = {0.0f, 0.0f, 0.0f};
+    const float rot[3] = {0.0f, 0.0f, 0.0f};
+    const float sc[3] = {s, s, s};
+    return osaka::render::mat4_hg_trs(tr, rot, sc);
 }
 
 bool EndingSequence::start(osaka::audio::SoundManager* audio, std::string* error_out) {
@@ -164,7 +191,7 @@ void EndingSequence::update(float dt_seconds, osaka::audio::SoundManager* audio)
     }
 
     elapsed_sec_ += dt_seconds;
-    anim_frame_ += dt_seconds * 30.0f;
+    anim_frame_ += dt_seconds * kAnimFps;
 
     const float clamped_frame =
         (anim_duration_frames_ > 0.0f) ? std::min(anim_frame_, anim_duration_frames_) : anim_frame_;
@@ -230,6 +257,50 @@ bool GameSession::init(const osaka::assets::BinArchive& model01,
     return true;
 }
 
+bool GameSession::load_config(const fs::path& data_dir,
+                              const fs::path& save_dir,
+                              osaka::platform::AppConfig& out_cfg,
+                              std::string* error_out) {
+    out_cfg = osaka::platform::AppConfig::defaults();
+    const fs::path user_cfg = save_dir.empty() ? fs::path{} : (save_dir / "tsu_han.cfg");
+    const fs::path orig_cfg = data_dir / "tsu_han.cfg";
+
+    if (!user_cfg.empty() && fs::exists(user_cfg)) {
+        return osaka::platform::load_cfg_file(user_cfg, out_cfg, error_out);
+    }
+    if (!orig_cfg.empty() && fs::exists(orig_cfg)) {
+        return osaka::platform::load_cfg_file(orig_cfg, out_cfg, error_out);
+    }
+    return true;
+}
+
+bool GameSession::save_config(const fs::path& data_dir,
+                              const fs::path& save_dir,
+                              const osaka::platform::AppConfig& cfg,
+                              std::string* error_out) {
+    if (save_dir.empty()) {
+        if (error_out) {
+            *error_out = "Refusing to save config: save_dir is empty";
+        }
+        return false;
+    }
+    if (is_path_inside_dir(save_dir, data_dir)) {
+        if (error_out) {
+            *error_out = "Refusing to write tsu_han.cfg inside read-only data_dir";
+        }
+        return false;
+    }
+    std::error_code ec;
+    fs::create_directories(save_dir, ec);
+    if (ec) {
+        if (error_out) {
+            *error_out = "Failed to create save_dir: " + ec.message();
+        }
+        return false;
+    }
+    return osaka::platform::save_cfg_file(save_dir / "tsu_han.cfg", cfg, error_out);
+}
+
 bool GameSession::load_progress(const fs::path& data_dir,
                                 const fs::path& save_dir,
                                 const osaka::platform::AppConfig& cfg,
@@ -237,6 +308,7 @@ bool GameSession::load_progress(const fs::path& data_dir,
                                 std::string* error_out) {
     if (cfg.clear_mode != 0) {
         inventory_.reset_new_game();
+        osaka_.sync_with_inventory(inventory_);
         return true;
     }
 
@@ -252,6 +324,7 @@ bool GameSession::load_progress(const fs::path& data_dir,
         if (camera) {
             camera->load_from_save(save);
         }
+        osaka_.sync_with_inventory(inventory_);
         return true;
     }
 
@@ -263,10 +336,12 @@ bool GameSession::load_progress(const fs::path& data_dir,
         if (camera) {
             camera->load_from_save(save);
         }
+        osaka_.sync_with_inventory(inventory_);
         return true;
     }
 
     inventory_.reset_new_game();
+    osaka_.sync_with_inventory(inventory_);
     return true;
 }
 
@@ -316,6 +391,9 @@ void GameSession::update(float dt_seconds,
 
     shop_.update(dt_seconds, inventory_, rng_, audio);
     if (shop_.consume_ending_requested()) {
+        // Dismiss TSU_HANTV cleanly before launching the Ending sequence so returning to
+        // the room afterward never leaves a stale RollingMoney overlay active.
+        shop_.dismiss_broadcast(nullptr);
         ending_.start(audio, nullptr);
         return;
     }

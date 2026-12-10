@@ -74,6 +74,7 @@ public:
     // removes the shape for fullscreen and restores the cached Clipper mask on exit.
     bool set_fullscreen(bool fullscreen, std::string* error_out = nullptr);
     bool set_topmost(bool topmost);
+    void set_fix_mode(bool fixed);
     void set_drag_mode(WindowDragMode mode);
     void set_msaa_samples(int samples);
     void set_window_size(int width, int height);
