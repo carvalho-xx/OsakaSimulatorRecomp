@@ -323,6 +323,10 @@ void GameSession::update(float dt_seconds,
     // Matches TsuHanTV_Update (VA 0x00425AD0): Osaka pauses autonomous routines during broadcasts.
     if (!shop_.is_active()) {
         osaka_.update(dt_seconds, inventory_, rng_, audio);
+        const int32_t earned = osaka_.consume_earned_money();
+        if (earned > 0) {
+            inventory_.add_money(earned);
+        }
     }
 
     room_time_.apply_to_room(room_scene);
@@ -337,14 +341,6 @@ bool GameSession::trigger_shop_broadcast(osaka::audio::SoundManager* audio) {
         return false;
     }
     return shop_.start_broadcast(offer, inventory_.money(), audio);
-}
-
-void GameSession::handle_osaka_click(osaka::audio::SoundManager* audio) {
-    if (ending_.is_active() || shop_.is_active()) {
-        return;
-    }
-    osaka_.on_clicked(audio);
-    inventory_.add_money(100);
 }
 
 } // namespace osaka::game

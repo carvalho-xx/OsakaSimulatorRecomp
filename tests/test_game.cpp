@@ -443,7 +443,7 @@ void test_full_loop_with_assets(const fs::path& data_dir, const fs::path& tmp_di
 
     // Step Osaka FSM through full Enter -> Loop -> Exit cycles.
     session.shop().set_auto_broadcast(false);
-    check(session.osaka().start_routine("chair", &audio), "start chair routine");
+    check(session.osaka().start_routine("chair", &audio, /*immediate=*/true), "start chair routine");
     bool saw_enter = (session.osaka().current_phase() == osaka::game::RoutinePhase::Enter);
     bool saw_loop = false;
     bool saw_exit = false;
@@ -465,11 +465,96 @@ void test_full_loop_with_assets(const fs::path& data_dir, const fs::path& tmp_di
     check(session.osaka().completed_routines() >= 1u,
           "Osaka FSM completed at least 1 full Enter->Loop->Exit routine");
 
-    // Click interaction awards +100 yen and updates face.
-    const int32_t yen_before_click = session.inventory().money();
-    session.handle_osaka_click(&audio);
-    check(session.inventory().money() == yen_before_click + 100,
-          "handle_osaka_click awards +100 yen");
+    // Verify authentic walk-between-furniture locomotion (no teleportation between TV -> senpuki -> chair).
+    {
+        session.inventory().set_owned("kotatsu", true);
+        check(session.osaka().start_routine("watchTV", &audio, /*immediate=*/true, true),
+              "snap to watchTV for locomotion test");
+        const auto start_tv = session.osaka().koshi_world_position();
+        check(session.osaka().start_routine("senpuki", &audio, /*immediate=*/false, true),
+              "transition watchTV -> senpuki with walking");
+        check(session.osaka().current_phase() == osaka::game::RoutinePhase::WalkTo,
+              "watchTV -> senpuki enters WalkTo phase instead of teleporting");
+
+        float max_step_xz = 0.0f;
+        auto prev_pos = start_tv;
+        bool reached_senpuki_enter = false;
+        for (int i = 0; i < 600; ++i) {
+            session.update(1.0f / 30.0f, room_scene, &audio);
+            const auto p = session.osaka().koshi_world_position();
+            const float step = std::hypot(p.x - prev_pos.x, p.z - prev_pos.z);
+            max_step_xz = std::max(max_step_xz, step);
+            prev_pos = p;
+            if (session.osaka().current_phase() == osaka::game::RoutinePhase::Enter) {
+                reached_senpuki_enter = true;
+                break;
+            }
+        }
+        check(reached_senpuki_enter, "Osaka walked to senpuki and entered OSAKASENPUKION00");
+        check(max_step_xz < 20.0f,
+              "watchTV -> senpuki walk has continuous XZ motion (<20 u/frame, zero teleport)");
+
+        // Walk across room from senpuki (55, 260) around kotatsu to chair (-285, 0).
+        check(session.osaka().start_routine("chair", &audio, /*immediate=*/false, true),
+              "transition senpuki -> chair with walking");
+        check(session.osaka().current_phase() == osaka::game::RoutinePhase::WalkTo,
+              "senpuki -> chair enters WalkTo phase");
+        float max_step_chair = 0.0f;
+        prev_pos = session.osaka().koshi_world_position();
+        bool reached_chair_enter = false;
+        for (int i = 0; i < 900; ++i) {
+            session.update(1.0f / 30.0f, room_scene, &audio);
+            const auto p = session.osaka().koshi_world_position();
+            const float step = std::hypot(p.x - prev_pos.x, p.z - prev_pos.z);
+            max_step_chair = std::max(max_step_chair, step);
+            prev_pos = p;
+            if (session.osaka().current_phase() == osaka::game::RoutinePhase::Enter) {
+                reached_chair_enter = true;
+                break;
+            }
+        }
+        check(reached_chair_enter, "Osaka walked around kotatsu to chair and entered OSAKACHAIRDOWN00");
+        check(max_step_chair < 20.0f,
+              "senpuki -> chair walk has continuous XZ motion (<20 u/frame, zero teleport)");
+    }
+
+    // Verify door outing (Enter OSAKADOOROUT00 -> Away hidden -> Loop OSAKADOORIN00 visible).
+    {
+        check(session.osaka().start_routine("door", &audio, /*immediate=*/true, true),
+              "start door outing routine");
+        bool saw_away = false;
+        bool returned_visible = false;
+        for (int i = 0; i < 900; ++i) {
+            session.update(0.05f, room_scene, &audio);
+            if (session.osaka().current_phase() == osaka::game::RoutinePhase::Away &&
+                !session.osaka().is_visible()) {
+                saw_away = true;
+            }
+            if (saw_away && session.osaka().current_phase() == osaka::game::RoutinePhase::Loop &&
+                session.osaka().is_visible()) {
+                returned_visible = true;
+                break;
+            }
+        }
+        check(saw_away && returned_visible,
+              "door routine transitions Enter -> Away (hidden) -> Loop (visible return)");
+    }
+
+    // Verify authentic wakeup allowance (+5000 YEN matching Osaka_OnStateCommit VA 0x0044BF80).
+    {
+        session.shop().set_yen_per_second(0.0f);
+        const int32_t yen_before_sleep = session.inventory().money();
+        const uint32_t done_before = session.osaka().completed_routines();
+        check(session.osaka().start_routine("sleep", &audio, /*immediate=*/true, true),
+              "start sleep routine for wakeup allowance test");
+        for (int i = 0; i < 4000 && session.osaka().completed_routines() == done_before; ++i) {
+            session.update(0.05f, room_scene, &audio);
+        }
+        check(session.osaka().completed_routines() > done_before, "sleep routine completed");
+        check(session.inventory().money() ==
+                  yen_before_sleep + osaka::game::OsakaController::kWakeupAllowanceYen,
+              "completing sleep awards authentic +5000 YEN wakeup allowance");
+    }
 
     // Trigger TSU_HANTV broadcast, verify Osaka pauses, purchase item, save to tmp_dir, reload.
     check(session.trigger_shop_broadcast(&audio), "trigger_shop_broadcast opens offer");

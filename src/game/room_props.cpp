@@ -219,9 +219,13 @@ void RoomPropsManager::destroy_gpu(const osaka::gl::Functions& gl) {
 
 void RoomPropsManager::update(const InventoryState& inventory, const OsakaController& osaka) {
     const RoutineDef* routine = osaka.current_routine();
+    const bool interacting = (osaka.current_phase() != RoutinePhase::WalkTo &&
+                              osaka.current_phase() != RoutinePhase::Away);
     const std::string_view active_item =
-        (routine != nullptr && routine->required_item != nullptr) ? routine->required_item : "";
-    const osaka::hg::HgFile* anim = osaka.current_anim();
+        (interacting && routine != nullptr && routine->required_item != nullptr)
+            ? routine->required_item
+            : "";
+    const osaka::hg::HgFile* anim = interacting ? osaka.current_anim() : nullptr;
     const float anim_frame = osaka.current_anim_frame();
 
     for (auto& p : props_) {

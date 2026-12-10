@@ -11,7 +11,6 @@
 #include "audio/sound_manager.h"
 #include "engine/camera.h"
 #include "engine/cloth_dynamics.h"
-#include "engine/raycast.h"
 #include "game/ending_sequence.h"
 #include "game/item_catalog.h"
 #include "game/osaka_fsm.h"
@@ -233,7 +232,8 @@ int main(int argc, char* argv[]) {
         session.inventory().reset_new_game();
     }
     if (!initial_routine.empty()) {
-        session.osaka().start_routine(initial_routine, nullptr);
+        session.osaka().start_routine(
+            initial_routine, nullptr, /*immediate=*/true, session.inventory().is_owned("kotatsu"));
     }
     if (override_time == "day") {
         session.room_time().set_time_of_day(osaka::game::TimeOfDay::Day);
@@ -350,8 +350,8 @@ int main(int argc, char* argv[]) {
 
     if (debug_mode) {
         std::printf(
-            "[osaka-sim] v%s | MSAA:%dx | RMB/M=ConfigMenu | LMB=Click Osaka/Buy TV | F3=Debug\n"
-            "  Dev keys (F3): T=Shop | O=Outfit | A=Accessory | N=Routine | D=Time | E=Ending\n",
+            "[osaka-sim] v%s | MSAA:%dx | RMB/M=ConfigMenu | LMB=Buy TV / Manual Cam | F3=Debug\n"
+            "  Dev keys (F3): T=Shop | O=Outfit | A=Accessory | N=Walk Routine | F=Face | Y=+5000Y | D=Time | E=Ending\n",
             kAppVersion,
             window.msaa_samples());
     }
@@ -504,7 +504,27 @@ int main(int argc, char* argv[]) {
                         screen_saver.notify_activity();
                         const auto routines = osaka::game::osaka_routines();
                         manual_routine_idx = (manual_routine_idx + 1) % routines.size();
-                        session.osaka().start_routine(routines[manual_routine_idx].id, &audio);
+                        session.osaka().start_routine(
+                            routines[manual_routine_idx].id,
+                            &audio,
+                            /*immediate=*/false,
+                            session.inventory().is_owned("kotatsu"));
+                    }
+                    if (input.key_pressed(SDL_SCANCODE_F)) {
+                        screen_saver.notify_activity();
+                        session.osaka().cycle_face_debug();
+                        session.inventory().apply_equipment_visuals(
+                            session.osaka().scene_state(),
+                            &osaka_gpu,
+                            session.osaka().face_index());
+                        audio.play("kettei");
+                    }
+                    if (input.key_pressed(SDL_SCANCODE_Y)) {
+                        screen_saver.notify_activity();
+                        session.inventory().add_money(5000);
+                        config_menu.set_status(session.inventory().money(),
+                                               session.inventory().collection_ratio());
+                        audio.play("kettei");
                     }
                 }
             }
@@ -517,10 +537,11 @@ int main(int argc, char* argv[]) {
         const float mx = static_cast<float>(input.mouse_x());
         const float my = static_cast<float>(input.mouse_y());
 
-        // Modal input priority matching App_System_FrameTick (VA 0x00459880):
+        // Modal input priority matching App_System_HitTestCursor (VA 0x00459BF0)
+        // and App_System_FrameTick (VA 0x00459880):
         // 1. ConfigMenu (freezes simulation dt=0 while open)
         // 2. TSU_HANTV Buy Button hit-test (VA 0x00426860)
-        // 3. Manual Camera drag/wheel & 3D Osaka click picking
+        // 3. Manual Camera drag/wheel (CameraManual_Update VA 0x0040CBC0)
         float sim_dt = dt;
         if (config_menu.is_open() && !session.ending().is_active()) {
             sim_dt = 0.0f;
@@ -587,6 +608,8 @@ int main(int argc, char* argv[]) {
                     }
                 }
             } else {
+                // Matches App_System_HitTestCursor (VA 0x00459BF0) hit==2 -> CameraManual_Update
+                // (VA 0x0040CBC0): left-click inside the room orbits Manual Camera only.
                 if (camera.mode() == osaka::engine::CameraMode::Manual) {
                     const float drag_dx = input.mouse_down(osaka::platform::MouseButton::Left)
                                               ? static_cast<float>(input.mouse_dx())
@@ -595,28 +618,6 @@ int main(int argc, char* argv[]) {
                                               ? static_cast<float>(input.mouse_dy())
                                               : 0.0f;
                     camera.apply_manual_input(drag_dx, drag_dy, static_cast<float>(input.wheel_y()));
-                }
-
-                // 3D raycast click on Osaka (koshi bounding sphere).
-                if (input.mouse_pressed(osaka::platform::MouseButton::Left)) {
-                    const auto view_proj_pick = camera.view_proj_matrix(aspect);
-                    osaka::engine::Ray ray{};
-                    if (osaka::engine::screen_to_world_ray(mx,
-                                                           my,
-                                                           static_cast<float>(draw_w),
-                                                           static_cast<float>(draw_h),
-                                                           view_proj_pick,
-                                                           ray)) {
-                        const auto koshi = session.osaka().koshi_world_position();
-                        if (osaka::engine::intersect_ray_sphere(
-                                ray, {koshi.x, koshi.y + 15.0f, koshi.z}, 110.0f, nullptr)) {
-                            session.handle_osaka_click(&audio);
-                            session.inventory().apply_equipment_visuals(
-                                session.osaka().scene_state(),
-                                &osaka_gpu,
-                                session.osaka().face_index());
-                        }
-                    }
                 }
             }
         }
@@ -664,10 +665,12 @@ int main(int argc, char* argv[]) {
 
             renderer.draw_scene(gl, room_state, room_gpu, view_proj, light, false);
             room_props.draw_room_props(gl, renderer, view_proj, light);
-            renderer.draw_scene(
-                gl, session.osaka().scene_state(), osaka_gpu, view_proj, light, false);
-            room_props.draw_osaka_outfit(
-                gl, renderer, session.inventory(), session.osaka().scene_state(), view_proj, light);
+            if (session.osaka().is_visible()) {
+                renderer.draw_scene(
+                    gl, session.osaka().scene_state(), osaka_gpu, view_proj, light, false);
+                room_props.draw_osaka_outfit(
+                    gl, renderer, session.inventory(), session.osaka().scene_state(), view_proj, light);
+            }
 
             // Render Queue 2: 3D Orthographic UI Overlays (cameraIndi VA 0x00452D30).
             if (session.shop().is_active()) {
@@ -718,17 +721,26 @@ int main(int argc, char* argv[]) {
             } else {
                 const auto* routine = session.osaka().current_routine();
                 const auto* outfit = session.inventory().equipped_outfit();
+                const char* phase_lbl = "LOOP";
+                switch (session.osaka().current_phase()) {
+                    case osaka::game::RoutinePhase::WalkTo: phase_lbl = "WALK"; break;
+                    case osaka::game::RoutinePhase::Enter:  phase_lbl = "ENTER"; break;
+                    case osaka::game::RoutinePhase::Away:   phase_lbl = "AWAY"; break;
+                    case osaka::game::RoutinePhase::Loop:   phase_lbl = "LOOP"; break;
+                    case osaka::game::RoutinePhase::Exit:   phase_lbl = "EXIT"; break;
+                }
                 char hud[256]{};
                 std::snprintf(hud,
                               sizeof(hud),
                               "[F3 DEBUG] YEN:%d  ITEMS:%zu/%zu  PROPS:%zu  TIME:%s\n"
-                              "ACT:%s  OUTFIT:%s  [T]TV [O]OUTFIT [A]ACCE [N]ACT [D]TIME [E]END",
+                              "ACT:%s(%s)  OUTFIT:%s  [T]TV [O]OUT [A]ACC [N]ACT [F]FACE [Y]+5K [D]TIME [E]END",
                               session.inventory().money(),
                               session.inventory().unlocked_count(),
                               session.inventory().total_items(),
                               room_props.visible_prop_count(),
                               session.room_time().label(),
                               routine ? routine->id : "idle",
+                              phase_lbl,
                               outfit ? outfit->id : "none");
                 font.draw_text(gl, hud, 12.0f, 12.0f, 0.75f, draw_w, draw_h, white);
             }

@@ -129,9 +129,6 @@ public:
     // Manually opens a TSU_HANTV offer broadcast if none is active.
     bool trigger_shop_broadcast(osaka::audio::SoundManager* audio = nullptr);
 
-    // Handles a 3D click on Osaka: triggers reaction animation/SFX and awards bonus yen.
-    void handle_osaka_click(osaka::audio::SoundManager* audio = nullptr);
-
     void seed_rng(uint32_t seed) { rng_.seed(seed); }
 
     InventoryState& inventory() { return inventory_; }
