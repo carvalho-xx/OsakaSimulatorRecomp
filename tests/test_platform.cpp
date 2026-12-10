@@ -7,6 +7,7 @@
 #include "platform/clipper.h"
 #include "platform/clock.h"
 #include "platform/config.h"
+#include "platform/data_dir.h"
 #include "platform/input.h"
 #include "platform/save_data.h"
 #include "platform/window.h"
@@ -371,6 +372,80 @@ void test_original_cfg_dat_and_clipper(const fs::path& data_dir, const fs::path&
                 save.money);
 }
 
+void test_data_dir_detection_unit() {
+    using namespace osaka::platform;
+
+    std::error_code ec;
+    const fs::path base = fs::temp_directory_path(ec) / "osaka_test_datadir_detect";
+    fs::remove_all(base, ec);
+
+    auto make_valid_dir = [](const fs::path& dir) {
+        fs::create_directories(dir / "model");
+        fs::create_directories(dir / "texture");
+        {
+            std::ofstream f(dir / "model" / "model00.bin", std::ios::binary);
+            f << "stub";
+        }
+        {
+            std::ofstream f(dir / "texture" / "texture00.bin", std::ios::binary);
+            f << "stub";
+        }
+    };
+
+    const fs::path release_root = base / "release";
+    const fs::path bin_dir = release_root / "bin";
+    const fs::path work_parent = base / "work_parent";
+    const fs::path work_dir = work_parent / "sub";
+    fs::create_directories(bin_dir);
+    fs::create_directories(work_dir);
+
+    // 1. Not found anywhere -> found == false + clear English message.
+    const auto miss = find_game_data_dir(bin_dir, work_dir);
+    if (miss.found || miss.searched_paths.size() != 4u) {
+        fail("find_game_data_dir should report not found with 4 unique candidates");
+    }
+    const std::string miss_msg = format_missing_data_dir_message(miss);
+    if (miss_msg.find("Osaka Simulator FINAL") == std::string::npos ||
+        miss_msg.find("--data-dir") == std::string::npos) {
+        fail("format_missing_data_dir_message missing expected instructions");
+    }
+
+    // 2. Empty dummy folder without model/model00.bin must be ignored in favor of parent folder.
+    fs::create_directories(bin_dir / kDefaultDataDirName);
+    make_valid_dir(work_parent / kDefaultDataDirName);
+    const auto hit_cwd_parent = find_game_data_dir(bin_dir, work_dir);
+    if (!hit_cwd_parent.found ||
+        hit_cwd_parent.resolved_dir != (work_parent / kDefaultDataDirName).lexically_normal()) {
+        fail("find_game_data_dir did not ignore empty dummy dir or find cwd parent");
+    }
+
+    // 3. Extracted release layout: Osaka Simulator FINAL in parent of bin/ (exe_dir.parent_path()).
+    make_valid_dir(release_root / kDefaultDataDirName);
+    const auto hit_exe_parent = find_game_data_dir(bin_dir, work_dir);
+    if (!hit_exe_parent.found ||
+        hit_exe_parent.resolved_dir != (release_root / kDefaultDataDirName).lexically_normal()) {
+        fail("find_game_data_dir did not prioritize exe parent (release root) over cwd parent");
+    }
+
+    // 4. Current working directory takes priority over exe parent.
+    make_valid_dir(work_dir / kDefaultDataDirName);
+    const auto hit_cwd = find_game_data_dir(bin_dir, work_dir);
+    if (!hit_cwd.found ||
+        hit_cwd.resolved_dir != (work_dir / kDefaultDataDirName).lexically_normal()) {
+        fail("find_game_data_dir did not prioritize cwd over parent folders");
+    }
+
+    // 5. Executable directory takes top priority (double-clicking osaka-sim.exe next to assets).
+    make_valid_dir(bin_dir / kDefaultDataDirName);
+    const auto hit_exe = find_game_data_dir(bin_dir, work_dir);
+    if (!hit_exe.found ||
+        hit_exe.resolved_dir != (bin_dir / kDefaultDataDirName).lexically_normal()) {
+        fail("find_game_data_dir did not prioritize exe_dir");
+    }
+
+    fs::remove_all(base, ec);
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -388,6 +463,7 @@ int main(int argc, char* argv[]) {
     test_save_data_unit();
     test_input_and_clock_unit();
     test_clipper_bmp_unit();
+    test_data_dir_detection_unit();
 
     if (!data_dir.empty()) {
         if (fs::exists(data_dir)) {

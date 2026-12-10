@@ -88,6 +88,7 @@ target_link_libraries(osaka_render
 
 add_library(osaka_platform STATIC
     src/platform/config.cpp
+    src/platform/data_dir.cpp
     src/platform/save_data.cpp
     src/platform/clock.cpp
     src/platform/input.cpp

@@ -20,6 +20,7 @@
 #include "platform/clipper.h"
 #include "platform/clock.h"
 #include "platform/config.h"
+#include "platform/data_dir.h"
 #include "platform/input.h"
 #include "platform/window.h"
 #include "render/gl_loader.h"
@@ -45,7 +46,7 @@ constexpr const char* kAppVersion = "1.0.0";
 void print_usage(const char* argv0) {
     std::printf(
         "Usage: %s [options]\n"
-        "  --data-dir <dir>           Read-only game directory (default: \"Osaka Simulator FINAL\")\n"
+        "  --data-dir <dir>           Read-only game directory (default: auto-detect \"Osaka Simulator FINAL\")\n"
         "  --save-dir <dir>           Writable save directory outside data-dir (default: \"build/user_save\")\n"
         "  --window-config <0..2>     Override WindowConfig preset (0=640, 1=800, 2=1200/1280)\n"
         "  --window-mode <0..2>       Override WindowMode (0=Window&Clip, 1=Window, 2=Fullscreen)\n"
@@ -77,7 +78,8 @@ bool load_hg_entry(const osaka::assets::BinArchive& arch,
 } // namespace
 
 int main(int argc, char* argv[]) {
-    fs::path data_dir = "Osaka Simulator FINAL";
+    fs::path data_dir;
+    bool explicit_data_dir = false;
     fs::path save_dir = "build/user_save";
     std::string initial_routine;
     std::string override_time;
@@ -109,6 +111,7 @@ int main(int argc, char* argv[]) {
             screensaver_mode = true;
         } else if (std::strcmp(argv[i], "--data-dir") == 0 && i + 1 < argc) {
             data_dir = argv[++i];
+            explicit_data_dir = true;
         } else if (std::strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
             save_dir = argv[++i];
         } else if (std::strcmp(argv[i], "--routine") == 0 && i + 1 < argc) {
@@ -136,6 +139,25 @@ int main(int argc, char* argv[]) {
             print_usage(argv[0]);
             return 1;
         }
+    }
+
+    if (explicit_data_dir) {
+        if (!osaka::platform::is_valid_game_data_dir(data_dir)) {
+            const auto msg = osaka::platform::format_missing_data_dir_message({}, data_dir);
+            osaka::platform::show_missing_data_dir_error(msg, !smoke_test);
+            return 1;
+        }
+    } else {
+        std::error_code cwd_ec;
+        const fs::path exe_dir = osaka::platform::executable_directory(argv[0]);
+        const fs::path cwd = fs::current_path(cwd_ec);
+        const auto search = osaka::platform::find_game_data_dir(exe_dir, cwd);
+        if (!search.found) {
+            const auto msg = osaka::platform::format_missing_data_dir_message(search);
+            osaka::platform::show_missing_data_dir_error(msg, !smoke_test);
+            return 1;
+        }
+        data_dir = search.resolved_dir;
     }
 
     if (osaka::game::is_path_inside_dir(save_dir, data_dir)) {
